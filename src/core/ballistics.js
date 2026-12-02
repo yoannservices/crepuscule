@@ -1,6 +1,6 @@
 /* Balistique pure, sans Three.js (testée par test/logic.mjs). Traînée linéaire : la trajectoire a une forme exacte,
    donc aucun pas d'intégration et la portée de la hausse tombe juste. Vecteurs = { x, y, z } en mètres. */
-export const G = 9.81, K = 0.3;
+export const G = 9.81, K = 0.15; // portée limite v0/K : 4,1 km avec le canon de base
 
 // position après t secondes : vent = vitesse de l'air
 export function posAt(p0, v0, wind, t, out = {}) {
@@ -13,7 +13,12 @@ export function posAt(p0, v0, wind, t, out = {}) {
 export const timeTo = (range, v0) => { const k = 1 - K * range / v0; return k > 0.01 ? -Math.log(k) / K : Infinity; };
 export function dropAt(range, v0) { const t = timeTo(range, v0); return G / K * t - G / (K * K) * (1 - Math.exp(-K * t)); }
 // angle à ajouter pour toucher à `range` : la hausse
-export const zeroAngle = (range, v0) => (range > 0 ? Math.atan(dropAt(range, v0) / range) : 0);
+export function zeroAngle(range, v0) { // point fixe : au-delà de 1,5 km l'angle n'est plus petit, la vitesse horizontale baisse
+  if (!(range > 0)) return 0;
+  let a = Math.atan(dropAt(range, v0) / range);
+  for (let i = 0; i < 5; i++) { const vx = v0 * Math.cos(a), t = timeTo(range, vx); if (!Number.isFinite(t)) break; a = Math.asin(Math.min(1, G / K * (t * vx / range - 1) / v0)); }
+  return a;
+}
 
 // plus petit t dans [0,1] où le segment a-b entre dans la sphère, ou -1
 export function segSphere(a, b, c, r) {
@@ -37,7 +42,7 @@ export function segBox(a, b, o) {
 }
 /* Résout un tir entier à l'avance. targets : [{ posAt(t) -> {x,y,z}, r, ref }] où t = secondes depuis le tir.
    Renvoie { t, point, ref } ; ref = null pour l'eau, le sol, un mur, ou rien. */
-export function solveShot({ p0, v0, wind, targets, ground, boxes = [], maxT = 6, dt = 1 / 240 }) {
+export function solveShot({ p0, v0, wind, targets, ground, boxes = [], maxT = 9, dt = 1 / 240 }) {
   const vl = Math.hypot(v0.x, v0.z) || 1, near = boxes.filter((o) => Math.abs((o.x - p0.x) * v0.z - (o.z - p0.z) * v0.x) / vl < o.hx + o.hz + 12); // murs loin de la trajectoire écartés
   let a = { ...p0 }, b = {};
   for (let t = 0; t < maxT; t += dt) {

@@ -5,6 +5,7 @@ import { BUILDINGS, TYPES, EDGE, PITCH, NX, NZ0, NZ1, LAND } from './cityplan.js
 import { CRANE, ROOF_Y } from '../data.js';
 import { glowTex, canvasTex } from './tex.js';
 import { rng } from '../core/util.js';
+import { buildAltair } from './altair.js';
 
 const LOOK = {
   meridian: [{ fh: 3.5, gfh: 4.5, win: [1.4, 1.8], bay: 3.2, door: '+z', doorType: 'block' }, { wall: '#c9b195', style: 'stone', glass: '#2a3b4d' }],
@@ -53,9 +54,10 @@ export function buildCity(scene) {
   const pier = new THREE.Mesh(new THREE.BoxGeometry(32, LAND + 5, 32), MAT.stone); pier.position.set(c.x, (LAND - 5) / 2, c.z); scene.add(pier);
   const crane = new THREE.Mesh(merge(red), new THREE.MeshStandardMaterial({ color: 0xc0583f, roughness: 0.6 })), wm = new THREE.Mesh(merge(wood), MAT.wood), ir = new THREE.Mesh(merge(iron), MAT.iron);
   for (const o of [crane, wm, ir]) { o.castShadow = o.receiveShadow = true; o.frustumCulled = false; scene.add(o); }
-  const span = { x: EDGE.x - 8, z: (EDGE.z1 - EDGE.z0) / 2 - 8 };
+  const span = { x: EDGE.x - 8, z: (EDGE.z1 - EDGE.z0) / 2 - 8 }, altair = buildAltair(scene);
   return {
     update(t, night) {
+      altair.update(night);
       pl.material.opacity = 0.1 + night * 0.85; tops.material.opacity = 0.35 + 0.5 * Math.max(0, Math.sin(t * 2.2)); fr.material.opacity = bk.material.opacity = 0.25 + night * 0.75;
       const a = fr.geometry.attributes.position, b = bk.geometry.attributes.position;
       cars.forEach((k, i) => { const L = k.ax ? span.x : span.z, u = ((k.p * L * 2 + t * k.s * k.dir) % (L * 2) + L * 2) % (L * 2) - L, off = (k.lane - 5) * PITCH + PITCH / 2 + k.dir * 2.4, x = k.ax ? u : off, z = k.ax ? Math.max(EDGE.z0 + 6, Math.min(EDGE.z1 - 6, off - PITCH)) : u + cz, dx = k.ax ? 2.1 * k.dir : 0, dz = k.ax ? 0 : 2.1 * k.dir; a.setXYZ(i, x + dx, LAND + 0.8, z + dz); b.setXYZ(i, x - dx, LAND + 0.9, z - dz); }); a.needsUpdate = b.needsUpdate = true;

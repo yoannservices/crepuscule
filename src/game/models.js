@@ -115,6 +115,28 @@ const bellG = lathe([[0, 0.75], [0.16, 0.74], [0.3, 0.62], [0.4, 0.2], [0.55, -0
 export function makeGong(T) { // cloche dans son portique, numéro lisible à la lunette ; halo quand elle a sonné
   const G = new THREE.Group(), p = []; for (const x of [-1.5, 1.5]) p.push(box(0.22, 4.3, 0.22, x, 2.15, 0), box(0.5, 0.2, 0.9, x, 0.1, 0)); p.push(box(3.6, 0.24, 0.3, 0, 4.3, 0), new THREE.CylinderGeometry(0.04, 0.04, 0.6, 8).translate(0, 3.95, 0));
   const bell = new THREE.Group(); bell.position.y = 4; bell.add(M(bellG, brassM), M(new THREE.SphereGeometry(0.14, 14, 10).translate(0, -1.7, 0), trimM));
-  const plate = M(new THREE.PlaneGeometry(2.3, 2.3).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#f3e7cd'; g.fillRect(0, 0, w, h); g.strokeStyle = '#7d2a26'; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8); g.fillStyle = '#2c2430'; g.font = '700 108px "Courier Prime", monospace'; g.textAlign = 'center'; g.fillText(T.order, w / 2, 101); }) })); plate.position.y = 5.7;
+  const plate = M(new THREE.PlaneGeometry(2.3, 2.3).rotateY(Math.PI), new THREE.MeshBasicMaterial({ map: canvasTex(128, 128, (g, w, h) => { g.fillStyle = '#f3e7cd'; g.fillRect(0, 0, w, h); g.strokeStyle = '#7d2a26'; g.lineWidth = 8; g.strokeRect(4, 4, w - 8, h - 8); g.fillStyle = '#2c2430'; g.font = '700 108px "Courier Prime", monospace'; g.textAlign = 'center'; g.fillText(T.order, w / 2, 101); }), fog: false })); plate.position.y = 5.7; // lisible à 2 km même dans la brume du soir
   const on = glow(0xffd27a, 4, 0.8); on.position.set(0, 3, -0.6); on.visible = false; G.add(M(merge(p), trimM), bell, plate, on); G.rotation.y = T.face; Object.assign(G.userData, { bell, on }); return noLod(G);
+}
+// robot de ronde : coque claire, articulations graphite, visière qui reste allumée dans le noir (sinon invisible à la lunette)
+const robShellM = new THREE.MeshPhysicalMaterial({ color: 0xd6d7dc, roughness: 0.38, clearcoat: 0.5 }), robJointM = new THREE.MeshStandardMaterial({ color: 0x2b2e36, roughness: 0.5, metalness: 0.4 }), visorM = new THREE.MeshBasicMaterial({ color: 0x9fe8ff }), visorOffM = new THREE.MeshStandardMaterial({ color: 0x1a1d24, roughness: 0.3 });
+for (const m of [robShellM, robJointM, visorM, visorOffM]) m.userData.noLod = true;
+const cap = (r, l, x, y, z, sx = 1, sz = 1) => new THREE.CapsuleGeometry(r, l, 4, 12).scale(sx, 1, sz).translate(x, y, z);
+export function makeRobot() { // origine aux pieds, avant = -z
+  const G = new THREE.Group(), body = new THREE.Group(); G.add(body);
+  body.add(M(merge([cap(0.2, 0.32, 0, 1.38, 0, 1.2, 0.72), box(0.34, 0.14, 0.2, 0, 1.0, 0), cap(0.12, 0.08, 0, 1.84, 0, 1, 0.95)]), robShellM), M(merge([new THREE.CylinderGeometry(0.05, 0.06, 0.12, 10).translate(0, 1.7, 0), box(0.4, 0.05, 0.24, 0, 1.12, 0)]), robJointM));
+  const visor = M(new THREE.BoxGeometry(0.2, 0.05, 0.06).translate(0, 1.86, -0.1), visorM), g = glow(0x9fe8ff, 0.7, 0.85); g.position.set(0, 1.86, -0.16); body.add(visor, g);
+  const limb = (x, y, upper, lower, r) => { const P = new THREE.Group(); P.position.set(x, y, 0); P.add(M(cap(r, upper, 0, -upper / 2 - r, 0), robShellM), M(cap(r * 0.85, lower, 0, -upper - lower / 2 - r * 2.4, 0), robJointM)); return P; };
+  const legs = [-0.1, 0.1].map((x) => { const l = limb(x, 0.95, 0.34, 0.36, 0.075); l.add(M(box(0.11, 0.06, 0.24, 0, -0.92, -0.04), robJointM)); return l; }), arms = [-0.29, 0.29].map((x) => limb(x, 1.6, 0.26, 0.24, 0.055));
+  body.add(...legs, ...arms); G.userData = { body, legs, arms, visor: [visor, g] }; return noLod(G);
+}
+export const visorOff = (m) => { const [v, g] = m.userData.visor; v.material = visorOffM; g.visible = false; };
+// suspension de bureau : tube lumineux, et la lueur de la pièce (plafond, sol) qui s'éteint avec elle
+const tubeM = new THREE.MeshBasicMaterial({ color: 0xfff1d6 }), roomCeilM = new THREE.MeshBasicMaterial({ color: 0xffe9c8, transparent: true, opacity: 0.55, depthWrite: false, side: THREE.DoubleSide }), roomFloorM = new THREE.MeshBasicMaterial({ color: 0xffe0b0, transparent: true, opacity: 0.16, depthWrite: false });
+for (const m of [tubeM, roomCeilM, roomFloorM]) m.userData.noLod = true;
+export function makeCeilLight(T) { // origine au tube ; la pièce mesure w x d (officeplan.ROOMS)
+  const G = new THREE.Group(), tube = M(new THREE.BoxGeometry(1.4, 0.07, 0.22), tubeM), g = glow(0xfff1d6, 2.6, 0.7);
+  const ceil = M(new THREE.PlaneGeometry(T.w - 0.3, T.d - 0.3).rotateX(Math.PI / 2), roomCeilM), floor = M(new THREE.PlaneGeometry(T.w - 0.3, T.d - 0.3).rotateX(-Math.PI / 2), roomFloorM); ceil.position.y = 0.55; floor.position.y = -2.66;
+  G.add(M(merge([new THREE.CylinderGeometry(0.008, 0.008, 0.55, 5).translate(-0.6, 0.27, 0), new THREE.CylinderGeometry(0.008, 0.008, 0.55, 5).translate(0.6, 0.27, 0), box(1.46, 0.05, 0.26, 0, 0.05, 0)]), trimM), tube, g, ceil, floor);
+  G.userData.off = [tube, g, ceil, floor]; return noLod(G);
 }

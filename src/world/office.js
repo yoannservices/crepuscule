@@ -8,7 +8,7 @@ import { rng } from '../core/util.js';
 import { CONTRACTS, FREE } from '../data.js';
 
 const X = 4.5, Z = 3.6, H = 3.2, BX = -X + 0.07, BY = 1.72, BZ = -0.55;
-export const BOARD_W = 3.5, BOARD_H = 2.1, SHEET_W = 0.42, SHEET_H = 0.56;
+export const BOARD_W = 3.5, BOARD_H = 2.1, SHEET_W = 0.36, SHEET_H = 0.48; // 6 x 4 feuilles
 const std = (o) => new THREE.MeshStandardMaterial(o);
 const M = {
   plaster: std({ color: 0x8c9c92, roughness: 0.95, map: grainTex }), panel: std({ color: 0xc09070, roughness: 0.7, map: woodTex }), floor: std({ color: 0xf0c8a0, roughness: 0.6 }), ceil: std({ color: 0xcdbfa8, roughness: 1 }),
@@ -99,10 +99,10 @@ export class Office {
   setSheets(stateOf, rewardOf) {
     for (const s of this.sheets) { this.board.remove(s.m, s.pin); s.m.material.map.dispose(); s.m.material.dispose(); s.m.geometry.dispose(); } if (this.string) { this.board.remove(this.string); this.string.geometry.dispose(); }
     const R = rng(33), list = [...CONTRACTS, ...FREE]; this.sheets = list.map((c, i) => {
-      const x = -1.125 + (i % 6) * 0.45 + (R() - 0.5) * 0.03, y = 0.66 - Math.floor(i / 6) * 0.65 + (R() - 0.5) * 0.04, rz = (R() - 0.5) * 0.09, state = stateOf(c);
+      const x = -1.125 + (i % 6) * 0.45 + (R() - 0.5) * 0.03, y = 0.75 - Math.floor(i / 6) * 0.5 + (R() - 0.5) * 0.03, rz = (R() - 0.5) * 0.09, state = stateOf(c);
       const g = new THREE.PlaneGeometry(SHEET_W, SHEET_H, 6, 8), p = g.attributes.position; for (let k = 0; k < p.count; k++) { const v = (SHEET_H / 2 - p.getY(k)) / SHEET_H; p.setZ(k, v * v * 0.035 + Math.abs(p.getX(k)) * v * 0.03); } g.computeVertexNormals();
       const m = new THREE.Mesh(g, std({ map: sheetTex(c, state, rewardOf(c)), roughness: 0.95, side: THREE.DoubleSide })); m.position.set(x, y, 0.02 + i * 0.0006); m.rotation.z = rz; m.castShadow = m.receiveShadow = true;
-      const pin = this.pin(x - Math.sin(rz) * 0.26, y + 0.26, 0.045); this.board.add(m, pin); return { c, m, pin, state, z: m.position.z, rz, lift: 0 };
+      const pin = this.pin(x - Math.sin(rz) * SHEET_H * 0.46, y + SHEET_H * 0.46, 0.045); this.board.add(m, pin); return { c, m, pin, state, z: m.position.z, rz, lift: 0 };
     });
     const pts = this.sheets.filter((s) => s.state === 'done').map((s) => s.pin.position.clone()); // ficelle rouge entre les affaires réglées
     this.string = null; if (pts.length > 1) { const parts = []; for (let i = 1; i < pts.length; i++) { const a = pts[i - 1], b = pts[i], c = a.clone().lerp(b, 0.5); c.y -= 0.03; c.z += 0.01; parts.push(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(a, c, b), 10, 0.0045, 5)); } this.string = new THREE.Mesh(merge(parts), M.red); this.board.add(this.string); }

@@ -71,6 +71,7 @@ function rocks(I) {
 const STYLE = {
   phare: { style: 'stucco', wall: '#f2e6d6', roof: 'tile', roofColor: '#b4604a' }, filets: { style: 'stucco', wall: '#f0d9c0', roof: 'tile', roofColor: '#c46a4e' },
   lucarne: { style: 'stone', wall: '#d8cfd2', roof: 'slate', roofColor: '#55607a' }, veille: { style: 'stone', wall: '#c6c2c8', roof: 'slate', roofColor: '#4a4a66' },
+  large: { style: 'stone', wall: '#d2c9bd', roof: 'slate', roofColor: '#3f4b5e' },
 };
 function hamlet(I) {
   const mats = K.materials(STYLE[I.id]), acc = K.acc(), R = rng(I.seed); kitMats.push(mats);

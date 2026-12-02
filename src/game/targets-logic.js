@@ -3,6 +3,7 @@ import { rng, smooth } from '../core/util.js';
 import { ISLES, PERCHES } from '../data.js';
 import { frame, isleHeight } from '../world/terrain.js';
 import { BUILDINGS, TYPES, LAND, clearLine } from '../world/cityplan.js';
+import { PLANS, ROOMS, patrol, lightAt } from '../world/officeplan.js';
 
 const still = (kind, r, p, dy, need) => ({ kind, r, need, base: p, at: () => ({ x: p.x, y: p.y + dy, z: p.z }) });
 const orbit = (kind, r, c, o) => ({ kind, r, need: true, at: (t) => ({ x: c.x + Math.cos(o.ph + t * o.sp) * o.rad, y: c.y + Math.sin(o.ph + t * 0.7) * o.bob, z: c.z + Math.sin(o.ph + t * o.sp) * o.rad }) });
@@ -22,10 +23,10 @@ export function isleTargets(I, n, wind) {
   return list;
 }
 // en mer, entre l'Île aux Filets et la Lucarne : bouées dans la houle, vedettes qui vont et viennent
-export function seaTargets(n) {
+export function seaTargets(n, far = 1) {
   const R = rng(57), list = [], at = (deg, d) => { const a = deg * Math.PI / 180; return { x: Math.sin(a) * d, z: -Math.cos(a) * d }; };
-  for (let i = 0; i < (n.buoy || 0); i++) { const p = at(34 + (i + 0.2 + R() * 0.6) * 46 / n.buoy, 230 + R() * 290), ph = R() * 6.28; list.push({ kind: 'buoy', r: 0.75, need: true, at: (t) => ({ x: p.x + Math.sin(t * 0.5 + ph) * 1.2, y: 2.3 + Math.sin(t * 1.1 + ph) * 0.7, z: p.z + Math.cos(t * 0.43 + ph) * 1.2 }) }); }
-  for (let i = 0; i < (n.boat || 0); i++) { const a = at(36, 270 + i * 55), b = at(78, 290 + i * 55), L = Math.hypot(b.x - a.x, b.z - a.z), sp = (7 + i * 1.4) / L, ph = R() * 2; list.push({ kind: 'boat', r: 0.95, need: true, at: (t) => { const u = ((t * sp + ph) % 2 + 2) % 2, k = smooth(0, 1, u < 1 ? u : 2 - u); return { x: a.x + (b.x - a.x) * k, y: 4.6 + Math.sin(t * 0.9 + ph * 3) * 0.3, z: a.z + (b.z - a.z) * k }; } }); }
+  for (let i = 0; i < (n.buoy || 0); i++) { const p = at(34 + (i + 0.2 + R() * 0.6) * 46 / n.buoy, (230 + R() * 290) * far), ph = R() * 6.28; list.push({ kind: 'buoy', r: 0.75, need: true, at: (t) => ({ x: p.x + Math.sin(t * 0.5 + ph) * 1.2, y: 2.3 + Math.sin(t * 1.1 + ph) * 0.7, z: p.z + Math.cos(t * 0.43 + ph) * 1.2 }) }); }
+  for (let i = 0; i < (n.boat || 0); i++) { const a = at(36, (270 + i * 55) * far), b = at(78, (290 + i * 55) * far), L = Math.hypot(b.x - a.x, b.z - a.z), sp = (7 + i * 1.4) / L, ph = R() * 2; list.push({ kind: 'boat', r: 0.95, need: true, at: (t) => { const u = ((t * sp + ph) % 2 + 2) % 2, k = smooth(0, 1, u < 1 ? u : 2 - u); return { x: a.x + (b.x - a.x) * k, y: 4.6 + Math.sin(t * 0.9 + ph * 3) * 0.3, z: a.z + (b.z - a.z) * k }; } }); }
   return list;
 }
 // ville : on ne garde que des places vues depuis toute la longueur du poste de tir
@@ -55,9 +56,13 @@ export function cityTargets(perch, n, seed) {
   for (let i = 0; i < (n.balloon || 0); i++) fly('balloon', 1.9, { d0: 160, d1: 420, y0: 55, y1: 88, rad: 30, sp: 0.085, bob: 3 }, {});
   return list;
 }
+// tour Altaïr : robots de ronde et plafonniers d'un plan
+export function officeTargets(id) {
+  return PLANS[id].map((k) => (k.kind === 'robot' ? { kind: 'robot', r: 0.42, need: true, ...patrol(k.floor, k.pts, k.ph) } : { ...still('light', 0.4, lightAt(k), 0, false), floor: k.floor, room: k.room, w: ROOMS[k.room][1] - ROOMS[k.room][0], d: ROOMS[k.room][3] - ROOMS[k.room][2] }));
+}
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
 export function targetsFor(c) {
-  if (PERCHES[c.perch].place === 'ville') return cityTargets(c.perch, c.t, hash(c.id));
+  if (PERCHES[c.perch].place === 'ville') return [...(PLANS[c.id] ? officeTargets(c.id) : []), ...cityTargets(c.perch, c.t, hash(c.id))];
   const isles = c.free ? ISLES : ISLES.filter((I) => I.id === c.isle);
-  return [...isles.flatMap((I) => isleTargets(I, c.t, c.wind)), ...seaTargets(c.t)];
+  return [...isles.flatMap((I) => isleTargets(I, c.t, c.wind)), ...seaTargets(c.t, c.sea)];
 }

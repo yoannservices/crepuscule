@@ -8,7 +8,8 @@ import { clamp, damp, lerp, smooth, rng } from './core/util.js';
 import { posAt, solveShot, segBox, timeTo, zeroAngle } from './core/ballistics.js';
 import { ISLES, HOME, PERCHES, CONTRACTS, FREE, PAY, NAMES, UPG, stats } from './data.js';
 import { height, houses } from './world/terrain.js';
-import { BUILDINGS, cityHeight } from './world/cityplan.js';
+import { CITY_BOXES, cityHeight } from './world/cityplan.js';
+import { runPath, sees, roomOf, slab } from './world/officeplan.js';
 import { Atmosphere, U } from './world/atmosphere.js';
 import { buildIsle, setNight } from './world/isles.js';
 import { buildLighthouse } from './world/lighthouse.js';
@@ -16,7 +17,7 @@ import { buildCity } from './world/city.js';
 import { Office, BOARD_W, SHEET_W, SHEET_H } from './world/office.js';
 import { Ambient } from './world/ambient.js';
 import { targetsFor } from './game/targets-logic.js';
-import { makeRifle, makeDrone, makeSpot, makeLamp, makeDish, makeBalloon, makeBuoy, makeBoat, makeGong, makeBullet } from './game/models.js';
+import { makeRifle, makeDrone, makeSpot, makeLamp, makeDish, makeBalloon, makeBuoy, makeBoat, makeGong, makeBullet, makeRobot, makeCeilLight, visorOff } from './game/models.js';
 import { glowTex } from './world/tex.js';
 import { UI, fmt } from './ui/ui.js';
 
@@ -46,9 +47,10 @@ function archipel() {
 }
 function ville() {
   const scene = new THREE.Scene(), atmo = new Atmosphere(scene, { extent: 150, normalBias: 0.35 }), city = buildCity(scene);
-  return { scene, atmo, ground: cityHeight, boxes: BUILDINGS, focus: V3(0, 20, -60), update(dt, t, night) { city.update(t, night); } };
+  return { scene, atmo, ground: cityHeight, boxes: CITY_BOXES, focus: V3(0, 20, -60), update(dt, t, night) { city.update(t, night); } };
 }
-const MAKE = { drone: makeDrone, armor: makeDrone, mini: makeDrone, ghost: makeDrone, spot: makeSpot, lamp: makeLamp, dish: makeDish, balloon: makeBalloon, buoy: makeBuoy, boat: makeBoat, gong: makeGong }, FLY = new Set(['drone', 'armor', 'mini', 'ghost']), RELOAD = 2.6;
+const MAKE = { drone: makeDrone, armor: makeDrone, mini: makeDrone, ghost: makeDrone, spot: makeSpot, lamp: makeLamp, dish: makeDish, balloon: makeBalloon, buoy: makeBuoy, boat: makeBoat, gong: makeGong, robot: makeRobot, light: makeCeilLight }, FLY = new Set(['drone', 'armor', 'mini', 'ghost']), RELOAD = 2.6;
+const WIND_FEEL = 2.2; // la traînée K = 0,15 dévie moitié moins que l'ancienne (0,3) : le vent compte double pour garder la même lecture
 
 class Game {
   constructor() {
@@ -69,7 +71,7 @@ class Game {
   refit() { this.S = stats(save.upg); if (this.rifle) this.cam.remove(this.rifle); this.rifle = makeRifle(save.upg, save.skin); this.rifle.visible = false; this.cam.add(this.rifle); this.zoom = Math.min(this.zoom, this.S.zoom); this.office.setRifle(makeRifle(save.upg, save.skin)); }
   setFov(f) { if (Math.abs(this.cam.fov - f) > 0.005) { this.cam.fov = f; this.cam.updateProjectionMatrix(); } }
   setNear(n) { if (this.cam.near !== n) { this.cam.near = n; this.cam.updateProjectionMatrix(); } }
-  setWorld(w) { this.w = w; w.scene.add(this.cam); if (w !== this.office) w.scene.add(this.tg, this.bullet, this.sparks.o); this.nightSet = -1; this.fill.visible = w !== this.office; const fog = w !== this.office && this.c?.fog; U.uFog.value = fog ? 1 : 0; w.scene.fog.near = fog ? 20 : 420; w.scene.fog.far = fog ? 460 : 2900; }
+  setWorld(w) { this.w = w; w.scene.add(this.cam); if (w !== this.office) w.scene.add(this.tg, this.bullet, this.sparks.o); this.nightSet = -1; this.fill.visible = w !== this.office; const fog = w !== this.office && this.c?.fog; U.uFog.value = fog ? 1 : 0; w.scene.fog.near = fog ? 20 : 700; w.scene.fog.far = fog ? 460 : 4200; }
   place(id) { return this.worlds[id] || (this.worlds[id] = id === 'ville' ? ville() : archipel()); }
 
   /* ---------- bureau ---------- */
@@ -102,14 +104,14 @@ class Game {
     const c = byId(id); if (this.busy || !c || this.state(c) === 'locked') return;
     this.busy = true; this.snd.stamp(); this.input.lock(); this.ui.hidePins(); this.ui.fade(true, `${c.where}\n${c.hour}`); await sleep(750); // capture de la souris demandée pendant le clic, seul moment accepté par Chrome
     const P = PERCHES[c.perch], w = this.place(P.place); this.endMission(); this.c = c; this.P = P; this.mode = 'snipe'; this.setWorld(w); document.body.classList.remove('home'); document.body.classList.add('mission');
-    w.atmo.tod = this.todGoal = c.tod; w.atmo.focus.copy(w.focus); this.windBase = c.wind; this.windDir = rng(c.id.length * 7 + c.id.charCodeAt(0))() * 6.28; this.earned = 0; this.missed = this.alerted = this.wrong = 0; this.alertT = 0; this.boltT = 0; this.breath = 1; this.ammo = c.ammo; this.mag = this.S.mag; this.timeLeft = c.time; this.lock = this.lead = this.seen = null; this.range = 0;
+    w.atmo.tod = this.todGoal = c.tod; w.atmo.focus.copy(w.focus); this.windBase = c.wind; this.windDir = rng(c.id.length * 7 + c.id.charCodeAt(0))() * 6.28; this.earned = 0; this.missed = this.alerted = this.wrong = 0; this.alertT = 0; this.boltT = 0; this.breath = 1; this.ammo = c.ammo; this.mag = this.S.mag; this.timeLeft = c.time; this.lock = this.lead = this.seen = null; this.range = 0; this.heard = []; this.lookT = 0;
     for (const T of targetsFor(c)) { T.m = MAKE[T.kind](T); if (T.base) T.m.position.set(T.base.x, T.base.y, T.base.z); T.clock = Math.random() * 20; T.deadT = 0; T.hp0 = T.hp = T.hp || 1; this.tg.add(T.m); this.targets.push(T); }
-    const I = ISLES.find((k) => k.id === c.isle) || (c.id === 'zen-mer' ? ISLES[0] : null); const az = (c.az || 0) * Math.PI / 180; this.gal = I ? Math.atan2(I.x, -I.z) : az; this.yaw = I ? Math.atan2(-I.x, -I.z) : c.az ? -az : P.yaw; this.pitch = I || c.az ? -0.08 : -0.12; this.zero = I ? Math.round(I.dist / 25) * 25 : c.az ? 375 : 250;
+    const I = ISLES.find((k) => k.id === c.isle) || (c.id === 'zen-mer' ? ISLES[0] : null); const az = (c.az || 0) * Math.PI / 180; this.gal = I ? Math.atan2(I.x, -I.z) : az; this.yaw = I ? Math.atan2(-I.x, -I.z) : c.az ? -az : P.yaw; this.pitch = I || c.az ? -0.08 : -0.12; this.zero = I ? Math.round(I.dist / 25) * 25 : c.az ? Math.round(375 * (c.sea || 1) / 25) * 25 : 250;
     const hid = []; w.scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; hid.push(o); } }); // tout est dessiné derrière le fondu, même hors champ : shaders et tampons prêts avant le premier regard
     this.ui.close(); this.step(0); renderer.render(w.scene, this.cam);
     await sleep(450); for (const o of hid) o.frustumCulled = true; this.busy = false; this.input.start(); this.ui.fade(false); this.ui.toast(c.title, c.todo);
   }
-  rate(T) { return (this.alertT > 0 ? 1.8 : 1) * (T.angry || 1); }
+  rate(T) { return T.kind === 'robot' ? 1 : (this.alertT > 0 ? 1.8 : 1) * (T.angry || 1); }
   left() { return this.targets.filter((T) => T.need && !T.dead).length; }
   finish(ok) {
     const c = this.c; if (this.busy || !c) return; if (c.free) return this.toRoom();
@@ -127,11 +129,11 @@ class Game {
     const p = this.cam.position, d = this.cam.getWorldDirection(v2); let best = Infinity; this.seen = null;
     for (const T of this.targets) { if (T.dead) continue; const c = T.at(T.clock), k = (c.x - p.x) * d.x + (c.y - p.y) * d.y + (c.z - p.z) * d.z; if (k > 0 && k < best) { const m = Math.hypot(p.x + d.x * k - c.x, p.y + d.y * k - c.y, p.z + d.z * k - c.z); if (m < T.r * 2 + k * 0.0015) { best = k; this.seen = T; } } }
     if (best < Infinity) return best;
-    const end = { x: p.x + d.x * 1400, y: p.y + d.y * 1400, z: p.z + d.z * 1400 }; for (const o of this.w.boxes) { const k = segBox(p, end, o); if (k > 0 && k * 1400 < best) best = k * 1400; }
-    for (let k = 20; k < Math.min(best, 1400); k += 4) if (p.y + d.y * k < Math.max(0, this.w.ground(p.x + d.x * k, p.z + d.z * k))) return k;
+    const L = 2600, end = { x: p.x + d.x * L, y: p.y + d.y * L, z: p.z + d.z * L }; for (const o of this.w.boxes) { const k = segBox(p, end, o); if (k > 0 && k * L < best) best = k * L; }
+    for (let k = 20; k < Math.min(best, L); k += 4) if (p.y + d.y * k < Math.max(0, this.w.ground(p.x + d.x * k, p.z + d.z * k))) return k;
     return best < Infinity ? best : 0;
   }
-  windAt(k) { return { x: this.wind.x * k, y: 0, z: this.wind.z * k }; } // part du vent subie par la balle
+  windAt(k) { k *= WIND_FEEL; return { x: this.wind.x * k, y: 0, z: this.wind.z * k }; } // part du vent subie par la balle
   fire() {
     if (this.boltT > 0 || this.cine || this.over || this.ammo === 0) return; this.boltT = this.S.bolt; this.recoil = this.S.recoil; if (this.ammo) this.ammo--; const empty = --this.mag <= 0; if (empty) { this.boltT = RELOAD; this.mag = this.S.mag; }
     const p0 = { x: this.cam.position.x, y: this.cam.position.y, z: this.cam.position.z }, v0 = this.shotVel(this.zero), wind = this.windAt(this.S.windK);
@@ -144,6 +146,7 @@ class Game {
     const { ref: T, kind, point } = s.res;
     if (T && !T.dead) { if (this.hurt(T, point)) this.kill(T, point); } else {
       this.missed++; if (kind === 'water') { this.sparks.burst(point, 0xcfe6ff, 16, 3, 6); this.snd.splash(); } else if (kind !== 'air') this.sparks.burst(point, 0xd9b48a, 12, 3, 2);
+      if (!this.c.free && !this.over) for (const R of this.targets) if (R.kind === 'robot' && !R.dead && !R.run) { const p = R.at(R.clock); if (Math.abs(point.y - p.y) < 2.5 && Math.hypot(point.x - p.x, point.z - p.z) < 6) this.heard.push(R); }
       if (!this.c.free && !this.over && this.S.alert && this.targets.some((k) => FLY.has(k.kind) && !k.dead)) { this.alertT = this.S.alert; this.alerted++; this.snd.alarm(); this.ui.toast('Drones en alerte', 'Ils accélèrent quelques secondes'); }
     }
     if (!this.over && !this.c.free) { if (!this.left()) { this.over = { ok: true, t: 0 }; this.alertT = 0; } else if (this.ammo === 0 && !this.shots.length) this.over = { ok: false, t: 0, why: 'Plus de balles' }; }
@@ -162,6 +165,8 @@ class Game {
     else if (T.kind === 'gong') { m.on.visible = true; T.swing = 1; this.sparks.burst(point, 0xffd27a, 24, 4); }
     else if (T.kind === 'buoy' || T.kind === 'boat') { for (const o of m.off) o.visible = false; this.sparks.burst(point, 0xffc890, 40, 6); }
     else if (T.kind === 'dish') { for (const o of m.off) o.visible = false; T.droop = 0; this.sparks.burst(point, 0xffc890, 46, 7); }
+    else if (T.kind === 'robot') { const p = T.at(T.clock); T.body = { x: p.x, z: p.z }; T.fallT = 0; visorOff(T.m); this.snd.clank(); this.sparks.burst(point, 0xcfe8ff, 30, 4); }
+    else if (T.kind === 'light') { for (const o of m.off) o.visible = false; this.sparks.burst(point, 0xfff1d6, 36, 5); }
     else if (T.kind === 'balloon') { m.env.visible = false; T.fall = { vx: this.wind.x, vy: 0, vz: this.wind.z, soft: true }; this.sparks.burst(point, 0xff8a6a, 60, 9); }
     else { for (const o of m.paper) o.visible = false; this.sparks.burst(point, 0xffc07a, 20, 2, 1); this.w.amb?.release(v1.set(point.x, T.m.position.y + 3.1, point.z)); }
     const far = Math.round(Math.hypot(point.x - this.eyeP.x, point.z - this.eyeP.z)), pay = T.decoy ? PAY.decoy : PAY[T.kind];
@@ -187,7 +192,7 @@ class Game {
     const I = this.input, h = I.hit, S = this.S, zMax = S.zoom, FOV = save.opt.fov, P = this.P;
     if (h.scope) this.scoped = !this.scoped;
     if (I.wheel) this.zoom = clamp(this.zoom * (I.wheel < 0 ? 1.25 : 0.8), 3, zMax); if (h.padRight) this.zoom = clamp(this.zoom * 1.4, 3, zMax); if (h.padLeft) this.zoom = clamp(this.zoom / 1.4, 3, zMax);
-    if (S.range < 2) { if (h.a || h.padDown) this.zero = clamp(this.zero - 25, 50, 1200); if (h.e || h.padUp) this.zero = clamp(this.zero + 25, 50, 1200); }
+    if (S.range < 2) { if (h.a || h.padDown) this.zero = clamp(this.zero - 25, 50, 2500); if (h.e || h.padUp) this.zero = clamp(this.zero + 25, 50, 2500); }
     const s = save.opt.sens * 0.0021 * (this.scoped ? 1 / this.zoom : 1); this.yaw -= I.dx * s; this.pitch = clamp(this.pitch - I.dy * s, -1.1, 0.9);
     // déplacement voulu projeté sur la galerie ou le garde-corps
     const wx = Math.cos(this.yaw) * I.mx - Math.sin(this.yaw) * I.my, wz = -Math.sin(this.yaw) * I.mx - Math.cos(this.yaw) * I.my, T = P.tan(this.gal); if (!this.scoped) this.gal = clamp(this.gal + (wx * T.x + wz * T.z) * P.speed * dt, P.min, P.max);
@@ -201,7 +206,7 @@ class Game {
     if (S.range > 2) { // télémétrie 3 : cible suivie, avance calculée
       if (this.seen && !this.seen.dead) this.lock = this.seen; const L = inS && this.lock && !this.lock.dead ? this.lock : null; this.lead = null;
       if (L) {
-        const p = this.cam.position; let b = L.at(L.clock), d = 0; for (let i = 0; i < 3; i++) { d = Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z); b = L.at(L.clock + Math.min(6, timeTo(d, S.v)) * this.rate(L)); }
+        const p = this.cam.position; let b = L.at(L.clock), d = 0; for (let i = 0; i < 3; i++) { d = Math.hypot(b.x - p.x, b.y - p.y, b.z - p.z); b = L.at(L.clock + Math.min(9, timeTo(d, S.v)) * this.rate(L)); }
         v1.set(b.x, b.y, b.z).project(this.cam); if (v1.z < 1 && Math.hypot(v1.x * this.cam.aspect, v1.y) < 0.9) { const k = Math.tan(this.cam.fov * Math.PI / 360) * 1000; this.range = d; this.lead = { x: v1.x * this.cam.aspect * k, y: v1.y * k }; } else this.lock = null;
       }
     }
@@ -226,18 +231,37 @@ class Game {
       if (fly || T.kind === 'balloon') {
         if (!T.dead) { const c = T.at(T.clock), n = T.at(T.clock + 0.1); m.position.set(c.x, c.y, c.z); m.rotation.set(fly ? 0.1 : 0, Math.atan2(c.x - n.x, c.z - n.z), 0); for (const r of m.userData.rot || []) r.rotation.y += dt * 38; }
         else if (T.fall) { const F = T.fall; F.vy = F.soft ? Math.max(-9, F.vy - 6 * dt) : F.vy - 9.8 * dt; m.position.x += F.vx * dt; m.position.y += F.vy * dt; m.position.z += F.vz * dt; m.rotation.x += dt * (F.soft ? 1 : 4); m.rotation.z += dt * (F.soft ? 1 : 5); if (m.position.y < Math.max(0, this.w.ground(m.position.x, m.position.z))) { this.sparks.burst(m.position, 0xcfe6ff, 14, 3, 4); m.visible = false; T.fall = null; } }
-      } else if (T.kind === 'spot') m.userData.head.rotation.y = Math.sin(T.clock * 0.4 + T.base.x) * 1.2 + T.face;
+      } else if (T.kind === 'robot') this.stepRobot(T, m, dt);
+      else if (T.kind === 'spot') m.userData.head.rotation.y = Math.sin(T.clock * 0.4 + T.base.x) * 1.2 + T.face;
       else if (T.kind === 'dish') { if (T.dead) T.droop = damp(T.droop, 0.75, 3, dt); m.userData.head.rotation.set(T.dead ? -T.droop : 0.12, T.face + Math.sin(T.clock * 0.25 + T.base.z) * 0.5, 0); }
       else if (T.kind === 'buoy' || T.kind === 'boat') {
         const c = T.at(T.clock), n = T.at(T.clock + 0.2), d = m.userData, z = d.dz || 0; let ry = m.rotation.y; if (z && !T.dead && Math.hypot(n.x - c.x, n.z - c.z) > 0.01) { const g = Math.atan2(c.x - n.x, c.z - n.z) - ry; ry = damp(ry, ry + Math.atan2(Math.sin(g), Math.cos(g)), T.turned ? 2 : 1e3, dt); T.turned = true; }
         m.rotation.set(0, ry, Math.sin(this.t * 0.9 + c.z) * 0.025); m.position.set(c.x - Math.sin(ry) * z, c.y - d.dy, c.z - Math.cos(ry) * z);
       } else if (T.kind === 'gong') { T.swing = damp(T.swing || 0, 0, 0.8, dt); m.userData.bell.rotation.x = Math.sin(this.t * 6) * 0.35 * T.swing; }
-      else if (!T.dead) for (const o of m.userData.paper) if (o.isMesh) o.rotation.z = Math.sin(this.t * 1.2 + T.base.x) * 0.08;
+      else if (T.kind === 'lamp' && !T.dead) for (const o of m.userData.paper) if (o.isMesh) o.rotation.z = Math.sin(this.t * 1.2 + T.base.x) * 0.08;
       if (this.c?.free && T.dead && (T.deadT += dt) > 9) { T.dead = false; T.hp = T.hp0; T.fall = null; m.visible = true; m.rotation.set(0, 0, 0); const d = m.userData; for (const o of [d.head, d.env, ...(d.paper || []), ...(d.off || [])]) if (o) o.visible = true; }
     }
+    if (this.targets.some((T) => T.kind === 'robot')) this.watch(dt);
     for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; s.t += dt; if (s.t >= s.res.t) { this.shots.splice(i, 1); this.impact(s); } }
   }
 
+  /* ---------- robots de la tour Altaïr ---------- */
+  stepRobot(T, m, dt) {
+    const d = m.userData;
+    if (T.dead) { T.fallT += dt; const k = smooth(0, 0.55, T.fallT); d.body.rotation.x = -k * Math.PI / 2 * 0.96; d.body.position.y = k * 0.12; return; } // tombe en avant, à plat
+    const c = T.at(T.clock), moved = T.last ? Math.hypot(c.x - T.last.x, c.z - T.last.z) / Math.max(dt, 1e-4) : 0; T.last = c;
+    m.position.set(c.x, c.y - 1.25, c.z); m.rotation.y = T.face(T.clock) + Math.PI; T.stride = (T.stride || 0) + moved * dt * 2.6; const sw = Math.sin(T.stride) * Math.min(1, moved / 1.1) * (T.run ? 0.75 : 0.42);
+    d.legs[0].rotation.x = sw; d.legs[1].rotation.x = -sw; d.arms[0].rotation.x = -sw * 0.8; d.arms[1].rotation.x = sw * 0.8;
+    if (T.run && !this.over && T.clock >= T.run.end) this.over = { ok: false, t: 0, why: 'Alarme donnée à la tour Altaïr' };
+  }
+  alert(R, title) { if (R.run || R.dead) return; const p = R.at(R.clock); R.run = runPath(R.floor, p, R.clock + 0.8); R.at = R.run.at; R.face = R.run.face; this.alerted++; this.snd.alarm(); this.ui.toast(title, 'Il court vers l’alarme : arrête-le'); }
+  // un robot vivant voit un corps : sa pièce éclairée, son cône de vue, les cloisons. Jamais pendant le vol d'une balle (tir résolu d'avance).
+  watch(dt) {
+    if (this.over || this.c.free || this.shots.length || this.cine || (this.lookT -= dt) > 0) return; this.lookT = 0.2;
+    for (const R of this.heard.splice(0)) this.alert(R, 'Impact entendu');
+    const bots = this.targets.filter((T) => T.kind === 'robot'), lit = (f, room) => !this.targets.some((L) => L.kind === 'light' && L.dead && L.floor === f && L.room === room);
+    for (const B of bots) if (B.dead && !B.found && B.fallT > 0.5) for (const W of bots) if (!W.dead && !W.run && W.floor === B.floor && sees(W.at(W.clock), W.face(W.clock), B.body, B.floor, lit(B.floor, roomOf(B.body)))) { B.found = true; this.alert(W, 'Un robot a vu un corps'); break; }
+  }
   /* ---------- caméra du bureau ---------- */
   viewTarget() { // place attendue dans v1 et q1 ; renvoie le champ
     const v = this.office.views[this.view === 'sheet' ? 'board' : this.view]; v1.fromArray(v.p);
