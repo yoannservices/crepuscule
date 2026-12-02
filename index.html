@@ -1,1 +1,44 @@
-<!doctype html><meta charset="utf-8"><title>Crépuscule</title><script src="assets/site.js" data-project="loisirs/crepuscule/index.html"></script>
+<!DOCTYPE html>
+<html class="sim" lang="fr" data-cat="loisirs" data-hk-skip="map compass pause" data-lod="6">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Crépuscule</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./assets/theme.css" />
+  <link rel="stylesheet" href="./assets/simulateur.css" />
+  <script src="./assets/loader.js" data-name="Crépuscule" data-driving="crepuscule" data-description="Un bureau au-dessus de la mer, un tableau de contrats : choisis une feuille, rejoins une île ou un toit, et tire juste." data-controls="# Touches de base|Souris : regarder, viser|Échap : pause, reculer|Clic : choisir, tirer|# Touches du jeu|Clic droit : lunette|Molette : grossissement|A / E : hausse moins, plus|Maj : retenir son souffle|Q / D : se décaler|Espace : passer la caméra balle|F : finir un soir libre|Manette : sticks regarder et se décaler · LT lunette · RT tirer · LB souffle · croix hausse et grossissement · A choisir · X finir un soir libre · B reculer · Start pause"></script>
+  <script src="./assets/driving-base.js"></script>
+  <script src="./assets/site.js" data-project="loisirs/crepuscule/index.html"></script>
+  <script src="./assets/gamepad.js" data-profile="none" data-cam="0"></script>
+  <link rel="stylesheet" href="style.css" />
+  <script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.186.1/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.186.1/examples/jsm/" } }
+  </script>
+  <script type="module">import { patch } from './assets/perf.js'; import * as T from 'three'; patch(T);</script>
+</head>
+<body>
+  <canvas id="gl" tabindex="0" aria-label="Crépuscule, jeu de tir de précision en 3D"></canvas>
+  <div id="scope" hidden><canvas id="reticle"></canvas></div>
+  <div id="bars"><i></i><i></i></div>
+  <div id="hud" hidden>
+    <div id="h-goal"></div>
+    <div id="h-money"></div>
+    <div id="h-read"></div>
+    <div id="h-wind"><svg viewBox="-20 -20 40 40" aria-hidden="true"><path d="M-16 0H10M4 -5L11 0L4 5" /></svg><b></b></div>
+    <div id="h-breath"><i></i></div>
+    <div id="h-dot"></div>
+    <div id="h-prompt" aria-live="polite"></div>
+    <div id="h-toast" aria-live="polite"></div>
+  </div>
+  <button id="pause-btn" data-do="pause" aria-label="Pause">pause</button>
+  <div id="pins" hidden></div>
+  <div id="screen"></div>
+  <div id="fade"><p></p></div>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
