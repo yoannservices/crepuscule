@@ -1,11 +1,12 @@
 // node test/logic.mjs
 import assert from 'node:assert/strict';
 import * as B from '../src/core/ballistics.js';
-import { ISLES, HOME, GALLERY_Y, UPG, SKINS, CONTRACTS, FREE, PERCHES, PAY, NAMES, stats, level } from '../src/data.js';
+import { ISLES, HOME, GALLERY_Y, UPG, SKINS, CONTRACTS, FREE, PERCHES, PAY, NAMES, stats, level, par, weather, RANGE, rangeWindDir } from '../src/data.js';
+import { daily, dayKey } from '../src/game/daily.js';
 import { height, houses } from '../src/world/terrain.js';
 import { BUILDINGS, CITY_BOXES, cityHeight } from '../src/world/cityplan.js';
 import { PLANS, safeOrder, patrol, runPath, sees, ALTAIR_BOXES } from '../src/world/officeplan.js';
-import { clean, buy, isOpen } from '../src/core/save.js';
+import { clean, buy, isOpen, medalOf } from '../src/core/save.js';
 import { targetsFor } from '../src/game/targets-logic.js';
 
 // balistique : la forme exacte colle à une intégration fine
@@ -26,11 +27,20 @@ assert.ok(B.segBox({ x: 0, y: 1, z: 5 }, { x: 0, y: 1, z: -5 }, { x: 0, y: 0, z:
 assert.equal(B.segBox({ x: 0, y: 4, z: 5 }, { x: 0, y: 4, z: -5 }, { x: 0, y: 0, z: 0, hx: 2, hy: 3, hz: 1, yaw: 0.4 }), -1);
 
 // contrats : chaque cible peut être touchée depuis le poste de tir, murs et toits compris
-for (const c of [...CONTRACTS, ...FREE]) {
+// défi du jour : un an de feuilles, toutes jouables, aucune tombée sur le secours
+const DAYS = Array.from({ length: 366 }, (_, i) => daily(dayKey(new Date(2026, 11, 4 + i))));
+for (const c of DAYS) { assert.notEqual(c.title, 'Défi du jour', c.day + ' secours'); assert.ok(!c.id.includes(':') && c.todo && c.pay > 0, c.day); }
+assert.equal(daily('2027-03-02').todo, daily('2027-03-02').todo); assert.ok(new Set(DAYS.slice(0, 30).map((c) => c.todo + c.where)).size > 15);
+// stand de tir : toutes les cibles, de près comme au plus loin, au vent le plus fort
+const STAND = Object.keys(RANGE.kinds).flatMap((kind) => [RANGE.min, 400, 1200, RANGE.max].map((d) => ({ id: `stand-${kind}-${d}`, free: true, range: true, perch: 'phare', az: RANGE.az, wind: RANGE.wind, kind, d, t: {} })));
+for (const c of STAND) { const [T] = targetsFor(c), p = T.at(0), d = Math.hypot(p.x, p.z); assert.ok(Math.abs(d - c.d) < 20, c.id + ' distance ' + d); if (T.kind === 'buoy' || T.kind === 'boat') for (let t = 0; t < 40; t += 1) { const q = T.at(t); assert.ok(height(q.x, q.z) < 0, c.id + ' sur la terre'); } }
+for (const c of [...CONTRACTS, ...FREE, ...DAYS, ...STAND]) {
   const P = PERCHES[c.perch], list = targetsFor(c), city = P.place === 'ville', ground = city ? cityHeight : height, boxes = city ? CITY_BOXES : ISLES.concat(HOME).flatMap(houses);
   if (!c.free) { const need = list.filter((t) => t.need).length; assert.ok(need > 0, c.id); const shots = list.filter((t) => t.need).reduce((n, t) => n + (t.hp || 1), 0); if (c.ammo) assert.ok(c.ammo >= shots + 1, c.id + ' balles'); if (c.time) assert.ok(c.time >= shots * 9, c.id + ' temps'); assert.ok(c.hard >= 1 && c.hard <= 5); }
   const a = { ...P.eye(0) }; assert.ok(!boxes.some((o) => B.segBox(a, { ...a, y: a.y + 0.01 }, o) >= 0), c.id + ' œil dans un mur');
-  const wind = { x: c.wind * 0.8, y: 0, z: -c.wind * 0.6 };
+  const wx = weather(c), wk = Math.max(1, ...wx.map((e) => e.k)), wind = { x: c.wind * wk * 0.8, y: 0, z: -c.wind * wk * 0.6 }; // portée vérifiée au vent le plus fort de la soirée
+  for (const e of wx) assert.ok(e.k >= 0.85 && e.k <= 1.3 && Math.abs(e.turn) <= 1 && e.at > 30, c.id + ' météo');
+  if (!c.free) { const p = par(c, list), shots = list.filter((t) => t.need).reduce((n, t) => n + (t.hp || 1), 0); assert.ok(p >= 20 + shots * 0.6 && p % 5 === 0, c.id + ' temps à battre ' + p); if (c.time) assert.ok(p < c.time, c.id + ' or plus long que le temps'); }
   const top = Object.fromEntries(Object.entries(UPG).map(([k, u]) => [k, u.levels.length]));
   for (const T of list) { assert.ok(PAY[T.kind] && NAMES[T.kind], T.kind + ' sans prix ou nom'); for (let t = 0; t < 30; t += 0.37) { const p = T.at(t); assert.ok(Number.isFinite(p.x + p.y + p.z)); } }
   for (const upg of [{}, top]) for (const T0 of list) {
@@ -75,4 +85,12 @@ for (const k in UPG) for (let i = 0; i < UPG[k].levels.length; i++) { const a = 
 for (const c of FREE) { assert.ok(isOpen(clean(null), c)); assert.ok(targetsFor(c).length > 5, c.id); }
 assert.deepEqual(clean({ money: 10, done: { filets: 900, inconnu: 3 } }).done, { filets: 900 }); // ancienne sauvegarde
 assert.ok(CONTRACTS[0].pay + 3 * 60 + 80 > 400); // le premier contrat paie le premier équipement
+// médailles, records, défi : la sauvegarde ignore les valeurs folles
+{ const s = clean({ done: { filets: 400, lanternes: 300 }, medal: { filets: 3, lanternes: 9, inconnu: 2, cloches: 1.5 }, rec: { far: 'x', shots: 5, hits: 50, windy: -3 }, daily: { day: '2026-12-04', paid: 'oui', best: 61.2, medal: 2 } });
+  assert.deepEqual(s.medal, { filets: 3 }); assert.deepEqual(s.rec, { far: 0, shots: 5, hits: 5, windy: 0 }); assert.deepEqual(s.daily, { day: '2026-12-04', paid: false, best: 61.2, medal: 2 });
+  assert.equal(medalOf(s, CONTRACTS[0]), 3); assert.equal(medalOf(s, CONTRACTS[1]), 1); assert.equal(medalOf(s, CONTRACTS[2]), 0); assert.equal(medalOf(s, FREE[0]), 0); assert.equal(medalOf(s, DAYS[0]), 0);
+  assert.equal(clean({ daily: { day: '../x' } }).daily.day, ''); assert.equal(clean(null).rec.far, 0); }
+assert.ok(CONTRACTS.filter((c) => c.hard >= 3).every((c) => weather(c).length >= 1) && CONTRACTS.filter((c) => c.hard < 3).every((c) => !weather(c).length) && FREE.every((c) => !weather(c).length));
+{ const w = (h) => { const a = rangeWindDir(0, h); return [Math.round(Math.cos(a)) + 0, Math.round(Math.sin(a)) + 0]; }; assert.deepEqual(w(3), [-1, 0]); assert.deepEqual(w(9), [1, 0]); assert.deepEqual(w(12), [0, 1]); assert.deepEqual(w(6), [0, -1]); } // tireur vers le nord (-z) : vent de droite = vers -x
+{ const s = clean({ range: { d: 99999, kind: 'toString', h: 5, v: -3, gust: 'oui' } }); assert.deepEqual(s.range, { d: RANGE.max, kind: 'fixe', h: 3, v: 0, gust: false }); assert.deepEqual(clean({ range: { d: 812, kind: 'boat', h: 10.5, v: 7.5, gust: true } }).range, { d: 812, kind: 'boat', h: 10.5, v: 7.5, gust: true }); }
 console.log('ok');

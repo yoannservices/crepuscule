@@ -1,4 +1,5 @@
 /* Données du jeu : îles, postes de tir, contrats, atelier. -z = nord. */
+import { rng } from './core/util.js';
 const A = (deg) => { const a = deg * Math.PI / 180; return { x: Math.sin(a), z: -Math.cos(a) }; };
 const isle = (o) => { const d = A(o.az); return { ...o, x: d.x * o.dist, z: d.z * o.dist }; };
 export const HOME = { id: 'phare', x: 0, z: 0, R: 72, H: 7, seed: 5 };
@@ -97,3 +98,35 @@ export const SKINS = {
   lagon: { name: 'Lagon', price: 400, stock: 0x1f6f78, metal: 0x24323a },
   aurore: { name: 'Aurore', price: 700, stock: 0x7a4a8f, metal: 0xd99a6c },
 };
+/* Médailles : bronze = réglé, argent = un des deux bonus, or = les deux bonus et le temps à battre.
+   shortcut: temps calculé par formule (balles utiles, distance, difficulté), pas réglé en jouant ; à corriger contrat par contrat si un or est trop facile ou impossible. */
+export const MEDALS = ['', 'bronze', 'argent', 'or'];
+export function par(c, list) {
+  const need = list.filter((T) => T.need), shots = need.reduce((n, T) => n + (T.hp || 1), 0), eye = PERCHES[c.perch].eye(0);
+  const d = need.reduce((n, T) => { const p = T.at(0); return n + Math.hypot(p.x - eye.x, p.z - eye.z); }, 0) / Math.max(1, need.length);
+  let t = 15 + shots * (6 + 1.5 * (c.hard || 1) + 2 * d / 600) + (c.office ? 25 * need.length : 0);
+  if (c.time) t = Math.min(t, c.time * 0.75);
+  return Math.ceil(t / 5) * 5;
+}
+/* Météo changeante (difficulté 3 et plus) : à l'heure at (secondes de mission), le vent vise c.wind x k et tourne de turn radians. */
+export const seedOf = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+export function weather(c, seed = seedOf(c.id)) {
+  if (c.free || (c.hard || 0) < 3) return [];
+  const R = rng(seed);
+  const list = []; let at = 0;
+  for (let i = 0; i < (c.hard >= 4 ? 2 : 1); i++) { at += 35 + R() * 40; list.push({ at: Math.round(at), k: 0.85 + R() * 0.45, turn: (R() < 0.5 ? -1 : 1) * (0.4 + R() * 0.6) }); }
+  return list;
+}
+/* Stand de tir (carnet) : une cible au choix en mer, face au phare au cap az, de min à max mètres ; vent réglé par rapport au tireur. */
+export const RANGE = {
+  az: 57, min: 100, max: 2500, wind: 12,
+  kinds: { fixe: ['drone', 'Drone immobile'], drone: ['drone', 'Drone en ronde'], mini: ['mini', 'Petit drone, à-coups'], ghost: ['ghost', 'Furtif'], armor: ['armor', 'Blindé, deux balles'], balloon: ['balloon', 'Ballon'], buoy: ['buoy', 'Bouée dans la houle'], boat: ['boat', 'Vedette qui passe'] },
+  // h = heure d'où vient le vent pour le tireur : 12 de face, 3 de droite, 6 de dos, 9 de gauche
+  clock: [[12, 'de face'], [1.5, 'avant droite'], [3, 'de droite'], [4.5, 'arrière droite'], [6, 'de dos'], [7.5, 'arrière gauche'], [9, 'de gauche'], [10.5, 'avant gauche']],
+};
+// angle du vecteur vent (wind = cos, sin) pour un tireur tourné vers az degrés
+export function rangeWindDir(az, h) {
+  const a = az * Math.PI / 180, th = h * Math.PI / 6, f = { x: Math.sin(a), z: -Math.cos(a) }, r = { x: Math.cos(a), z: Math.sin(a) };
+  const sx = f.x * Math.cos(th) + r.x * Math.sin(th), sz = f.z * Math.cos(th) + r.z * Math.sin(th); // côté d'où vient l'air
+  return Math.atan2(-sz, -sx);
+}

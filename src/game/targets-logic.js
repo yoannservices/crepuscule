@@ -1,6 +1,6 @@
 /* Cibles d'un contrat : leur position est une fonction du temps, le tir peut donc être résolu d'avance. */
 import { rng, smooth } from '../core/util.js';
-import { ISLES, PERCHES } from '../data.js';
+import { ISLES, PERCHES, RANGE } from '../data.js';
 import { frame, isleHeight } from '../world/terrain.js';
 import { BUILDINGS, TYPES, LAND, clearLine } from '../world/cityplan.js';
 import { PLANS, ROOMS, patrol, lightAt } from '../world/officeplan.js';
@@ -60,8 +60,20 @@ export function cityTargets(perch, n, seed) {
 export function officeTargets(id) {
   return PLANS[id].map((k) => (k.kind === 'robot' ? { kind: 'robot', r: 0.42, need: true, ...patrol(k.floor, k.pts, k.ph) } : { ...still('light', 0.4, lightAt(k), 0, false), floor: k.floor, room: k.room, w: ROOMS[k.room][1] - ROOMS[k.room][0], d: ROOMS[k.room][3] - ROOMS[k.room][2] }));
 }
+// stand de tir : une seule cible à d mètres, au cap RANGE.az
+export function rangeTarget(kind, d) {
+  const a = RANGE.az * Math.PI / 180, p = { x: Math.sin(a) * d, z: -Math.cos(a) * d }, side = { x: Math.cos(a), z: Math.sin(a) }, c = { ...p, y: 16 }, R = rng(d | 0);
+  if (kind === 'fixe') return orbit('drone', DRONES.drone[0], c, { ph: 0, rad: 0, sp: 0, bob: 0.3 });
+  if (kind === 'mini') return dart('mini', DRONES.mini[0], around(R, c, 10), 2.6);
+  if (kind === 'drone' || kind === 'ghost' || kind === 'armor') return { ...orbit(kind, DRONES[kind][0], c, { ph: 0, rad: 6, sp: 0.25, bob: 0.8 }), ...DRONES[kind][1] };
+  if (kind === 'balloon') return orbit('balloon', 1.9, { ...p, y: 34 }, { ph: 0, rad: 9, sp: 0.08, bob: 2 });
+  if (kind === 'buoy') return { kind: 'buoy', r: 0.75, need: true, at: (t) => ({ x: p.x + Math.sin(t * 0.5) * 1.2, y: 2.3 + Math.sin(t * 1.1) * 0.7, z: p.z + Math.cos(t * 0.43) * 1.2 }) };
+  const L = Math.max(60, d * 0.12), sp = 8 / L; // vedette : va et vient en travers, à vitesse de croisière
+  return { kind: 'boat', r: 0.95, need: true, at: (t) => { const u = ((t * sp) % 2 + 2) % 2, k = smooth(0, 1, u < 1 ? u : 2 - u) - 0.5; return { x: p.x + side.x * L * k, y: 4.6 + Math.sin(t * 0.9) * 0.3, z: p.z + side.z * L * k }; } };
+}
 const hash = (s) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
 export function targetsFor(c) {
+  if (c.range) return [rangeTarget(c.kind, c.d)];
   if (PERCHES[c.perch].place === 'ville') return [...(PLANS[c.id] ? officeTargets(c.id) : []), ...cityTargets(c.perch, c.t, hash(c.id))];
   const isles = c.free ? ISLES : ISLES.filter((I) => I.id === c.isle);
   return [...isles.flatMap((I) => isleTargets(I, c.t, c.wind)), ...seaTargets(c.t, c.sea)];

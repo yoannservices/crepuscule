@@ -1,19 +1,21 @@
 /* Menus et HUD propres au jeu : tout est papier (feuilles tapées, étiquettes, carnet). Aucune pièce du style commun.
    Les textes viennent de data.js, aucune saisie libre : innerHTML sans risque. */
 import { Q, save as saveQ } from '../../../../assets/quality.js';
-import { UPG, SKINS } from '../data.js';
-import { save, doneCount, nextLevel } from '../core/save.js';
+import { UPG, SKINS, CONTRACTS, MEDALS, RANGE } from '../data.js';
+import { save, doneCount, nextLevel, medalOf } from '../core/save.js';
 import { drawPlace } from '../world/papers.js';
 const $ = (id) => document.getElementById(id), hex = (n) => '#' + n.toString(16).padStart(6, '0');
 export const fmt = (n) => n.toLocaleString('fr-FR') + ' éclats';
+export const fmtT = (t) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
 const KEYS = [['Souris', 'regarder, viser'], ['Clic', 'choisir, tirer'], ['Clic droit', 'lunette, reculer'], ['Molette', 'grossissement'], ['A / E', 'hausse moins, plus'], ['Maj', 'retenir son souffle'], ['Q / D', 'se décaler'], ['Espace', 'passer la caméra balle'], ['F', 'finir un soir libre'], ['Échap', 'pause, reculer']];
+const dec1 = (v) => Number(v).toFixed(1).replace('.', ','), RLABEL = { d: (v) => `${v} m`, v: (v) => `${dec1(v)} m/s` };
 const PAD = 'Manette : sticks regarder et se décaler, LT lunette, RT tirer ou choisir, LB souffle, croix hausse et grossissement, A choisir, X finir un soir libre, B reculer, Start pause.';
 
 export class UI {
   constructor(game) {
     this.g = game; this.scr = $('screen'); this.last = {}; this.rc = $('reticle');
     document.addEventListener('click', (e) => { const b = e.target.closest('[data-do]'); if (b && !b.disabled) { const [f, ...a] = b.dataset.do.split(':'); this.g[f](...a); } });
-    this.scr.addEventListener('input', (e) => { const t = e.target, k = t.dataset.opt; if (!k) return; if (k.startsWith('q.')) this.setQ(k.slice(2), t.value); else this.g.setOpt(k, t.value); });
+    this.scr.addEventListener('input', (e) => { const t = e.target, r = t.dataset.range; if (r) { this.g.setRange(r, t.type === 'checkbox' ? t.checked : t.value); const o = t.closest('label')?.querySelector('output'); if (o) o.textContent = RLABEL[r](t.value); return; } const k = t.dataset.opt; if (!k) return; if (k.startsWith('q.')) this.setQ(k.slice(2), t.value); else this.g.setOpt(k, t.value); });
     // survol ou focus d'une feuille du tableau
     for (const ev of ['pointerover', 'focusin']) $('pins').addEventListener(ev, (e) => { const b = e.target.closest('[data-c]'); if (b) this.g.hoverSheet(b.dataset.c); });
     for (const ev of ['pointerout', 'focusout']) $('pins').addEventListener(ev, () => this.g.hoverSheet(null));
@@ -30,7 +32,7 @@ export class UI {
     this.open('desk', `<article class="sheet contract" aria-label="Contrat"><i class="clip" aria-hidden="true"></i><header><span class="num">${c.free ? 'Hors contrat' : 'Contrat'}</span><h2>${c.title}</h2></header>
       <figure><canvas width="520" height="300"></canvas><figcaption>${c.where}</figcaption></figure>
       <dl>${c.client ? `<dt>Client</dt><dd>${c.client}</dd>` : ''}${c.hard ? `<dt>Difficulté</dt><dd><span class="pips" role="img" aria-label="${c.hard} sur 5">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= c.hard ? 'on' : ''}"></i>`).join('')}</span></dd>` : ''}<dt>Heure</dt><dd>${c.hour}</dd><dt>Poste</dt><dd>${c.post}</dd><dt>Vent</dt><dd>${c.wind.toFixed(1).replace('.', ',')} m/s</dd>${c.ammo ? `<dt>Balles</dt><dd>${c.ammo}</dd>` : ''}${c.time ? `<dt>Temps</dt><dd>${Math.floor(c.time / 60)} min${c.time % 60 ? ' ' + c.time % 60 : ''}</dd>` : ''}${c.free ? '' : `<dt>Prime</dt><dd>${reward}</dd>`}</dl>
-      <p>${c.brief}</p><p class="todo">${c.todo}</p>${state === 'done' ? `<span class="stamp">Réglé</span><p class="small">Meilleure prime : ${fmt(save.done[c.id])}</p>` : ''}
+      <p>${c.brief}</p><p class="todo">${c.todo}</p>${state === 'done' ? `<span class="stamp">Réglé</span><p class="small">Meilleure prime : ${fmt(save.done[c.id])}${c.medal ? `, médaille ${MEDALS[c.medal]}` : ''}</p>` : ''}${c.par ? `<p class="small">Or : aucune balle perdue, dans le calme, en moins de ${fmtT(c.par)}.</p>` : ''}
       <footer><button class="stamp-btn" data-do="accept:${c.id}">${c.free ? 'Y aller' : state === 'done' ? 'Rejouer l’affaire' : 'Accepter le contrat'}</button><button class="label" data-do="toBoard">Reposer la feuille</button></footer></article>`);
     drawPlace(this.scr.querySelector('canvas').getContext('2d'), c, 0, 0, 520, 300);
   }
@@ -46,7 +48,21 @@ export class UI {
     const rule = (k, t, v, a, b, s) => `<label class="rule"><span>${t}</span><input type="range" data-opt="${k}" min="${a}" max="${b}" step="${s}" value="${v}"></label>`;
     this.open('desk', `<article class="notebook"><section><h2>Réglages</h2>${rule('vol', 'Volume', o.vol, 0, 1, 0.05)}${rule('sens', 'Souris', o.sens, 0.2, 3, 0.05)}${rule('fov', 'Champ de vision', o.fov, 50, 85, 1)}${pick(['cam', 'Caméra balle'], o.cam, [['toujours', 'à chaque tir'], ['cible', 'si je touche'], ['jamais', 'jamais']])}
       ${pick(['q.mode', 'Image'], Q.mode, [['auto', 'auto'], ['haut', 'belle'], ['moyen', 'moyenne'], ['bas', 'légère']])}${pick(['q.shadows', 'Ombres'], +Q.shadows, [[1, 'oui'], [0, 'non']])}${pick(['q.dist', 'Portée de vue'], Q.dist, [['court', 'courte'], ['normal', 'normale'], ['long', 'longue']])}${pick(['q.small', 'Petits détails au loin'], +Q.small, [[1, 'oui'], [0, 'non']])}${pick(['q.fps30', 'Images par seconde'], +Q.fps30, [[0, '60'], [1, '30']])}<p class="small">Le détail des bâtiments change au prochain chargement.</p></section>
-      <section><h2>Pense-bête</h2><ul class="keys">${KEYS.map(([k, t]) => `<li><kbd>${k}</kbd>${t}</li>`).join('')}</ul><p class="small">${PAD}</p><button class="label" data-do="${back}">Fermer le carnet</button></section></article>`);
+      <section><h2>Pense-bête</h2><ul class="keys">${KEYS.map(([k, t]) => `<li><kbd>${k}</kbd>${t}</li>`).join('')}</ul><p class="small">${PAD}</p><button class="label" data-do="${back}">Fermer le carnet</button></section>${this.journal(back === 'back')}</article>`);
+  }
+  // bas du carnet : défi du jour (bouton seulement depuis le bureau) et records
+  journal(canGo) {
+    const d = this.g.today(), sd = save.daily.day === d.day ? save.daily : null, r = save.rec, m = [0, 0, 0, 0]; for (const c of CONTRACTS) m[medalOf(save, c)]++;
+    const li = (k, v) => `<li><kbd>${k}</kbd>${v}</li>`;
+    return `<section class="wide"><div><h2>Défi du jour</h2><p><b>${d.title}</b>, ${d.where}, ${d.hour}</p><p class="todo">${d.todo}</p><p class="small">Vent ${d.wind.toFixed(1).replace('.', ',')} m/s, difficulté ${d.hard} sur 5, prime ${sd?.paid ? 'déjà versée aujourd’hui' : fmt(d.pay)}${sd?.best ? `, meilleur temps ${fmtT(sd.best)}${sd.medal ? `, médaille ${MEDALS[sd.medal]}` : ''}` : ''}.</p>${canGo ? `<button class="stamp-btn" data-do="accept:${d.id}">Y aller</button>` : ''}</div>
+      <div><h2>Carnet de tir</h2><ul class="keys rec">${li('Plus long', r.far ? `${Math.round(r.far)} m` : '–')}${li('Précision', r.shots ? `${Math.round(100 * r.hits / r.shots)} % (${r.hits} sur ${r.shots})` : '–')}${li('Plus venteux', r.windy ? `touché par ${r.windy.toFixed(1).replace('.', ',')} m/s` : '–')}${li('Médailles', `${m[3]} or, ${m[2]} argent, ${m[1]} bronze`)}</ul><p class="small">Stand et soirs libres compris.</p></div></section>${this.stand(canGo)}`;
+  }
+  // stand de tir : distance, cible, vent vu du tireur ; réglages gardés dans save.range
+  stand(canGo) {
+    const r = save.range, sl = (k, t, a, b, st) => `<label class="rule"><span>${t} <output>${RLABEL[k](r[k])}</output></span><input type="range" data-range="${k}" min="${a}" max="${b}" step="${st}" value="${r[k]}"></label>`;
+    const radio = (name, list, cur, key) => `<fieldset class="pick"><legend>${name}</legend>${list.map(([v, t]) => `<label><input type="radio" name="st-${key}" data-range="${key}" value="${v}" ${String(cur) === String(v) ? 'checked' : ''}><span>${t}</span></label>`).join('')}</fieldset>`;
+    return `<section class="wide"><div><h2>Stand de tir</h2><p class="small">En mer, face au phare. Une cible qui revient trois secondes après chaque touche, sans prime ni limite. Chaque balle ratée dit de combien, et de quel côté.</p>${sl('d', 'Distance', RANGE.min, RANGE.max, 25)}${radio('Cible', Object.entries(RANGE.kinds).map(([k, v]) => [k, v[1]]), r.kind, 'kind')}</div>
+      <div><h2>Le vent</h2>${radio('Il vient', RANGE.clock, r.h, 'h')}${sl('v', 'Force', 0, RANGE.wind, 0.5)}<label class="check"><input type="checkbox" data-range="gust" ${r.gust ? 'checked' : ''}><span>Rafales</span></label>${canGo ? '<button class="stamp-btn" data-do="accept:stand">Y aller</button>' : ''}</div></section>`;
   }
   pause(c) { this.open('desk', `<article class="sheet memo"><header><span class="num">Note à soi-même</span><h2>On souffle.</h2></header><p>${c ? c.todo : 'Le fusil est posé. La mer ne bouge pas.'}</p><footer><button class="stamp-btn" data-do="resume">Retour en poste</button><button class="label" data-do="settingsFromPause">Le carnet</button>${c ? '<button class="label" data-do="toRoom">Rentrer au bureau</button>' : ''}</footer></article>`); }
   debrief(c, ok, lines, total, why) {

@@ -96,12 +96,12 @@ export class Office {
     add('journal', -1.52, 0.1, 0.34, 0.34, 0.06); add('note', 1.55, 0.62, 0.25, 0.25, -0.09); add('p1', 1.52, -0.02, 0.28, 0.28, 0.07); add('p2', -1.53, -0.72, 0.28, 0.28, -0.05); add('plan', 1.53, -0.7, 0.3, 0.3, 0.04);
   }
   // pose les feuilles selon l'avancement ; place = [x, y] sur le liège
-  setSheets(stateOf, rewardOf) {
+  setSheets(stateOf, rewardOf, medalOf = () => 0) {
     for (const s of this.sheets) { this.board.remove(s.m, s.pin); s.m.material.map.dispose(); s.m.material.dispose(); s.m.geometry.dispose(); } if (this.string) { this.board.remove(this.string); this.string.geometry.dispose(); }
     const R = rng(33), list = [...CONTRACTS, ...FREE]; this.sheets = list.map((c, i) => {
       const x = -1.125 + (i % 6) * 0.45 + (R() - 0.5) * 0.03, y = 0.75 - Math.floor(i / 6) * 0.5 + (R() - 0.5) * 0.03, rz = (R() - 0.5) * 0.09, state = stateOf(c);
       const g = new THREE.PlaneGeometry(SHEET_W, SHEET_H, 6, 8), p = g.attributes.position; for (let k = 0; k < p.count; k++) { const v = (SHEET_H / 2 - p.getY(k)) / SHEET_H; p.setZ(k, v * v * 0.035 + Math.abs(p.getX(k)) * v * 0.03); } g.computeVertexNormals();
-      const m = new THREE.Mesh(g, std({ map: sheetTex(c, state, rewardOf(c)), roughness: 0.95, side: THREE.DoubleSide })); m.position.set(x, y, 0.02 + i * 0.0006); m.rotation.z = rz; m.castShadow = m.receiveShadow = true;
+      const m = new THREE.Mesh(g, std({ map: sheetTex(c, state, rewardOf(c), medalOf(c)), roughness: 0.95, side: THREE.DoubleSide })); m.position.set(x, y, 0.02 + i * 0.0006); m.rotation.z = rz; m.castShadow = m.receiveShadow = true;
       const pin = this.pin(x - Math.sin(rz) * SHEET_H * 0.46, y + SHEET_H * 0.46, 0.045); this.board.add(m, pin); return { c, m, pin, state, z: m.position.z, rz, lift: 0 };
     });
     const pts = this.sheets.filter((s) => s.state === 'done').map((s) => s.pin.position.clone()); // ficelle rouge entre les affaires réglées

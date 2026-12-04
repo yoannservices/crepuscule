@@ -3,10 +3,11 @@
 import * as THREE from 'three';
 import { Input } from './core/input.js';
 import { Sound } from './core/audio.js';
-import { save, persist, buy, isOpen } from './core/save.js';
+import { save, persist, buy, isOpen, medalOf } from './core/save.js';
 import { clamp, damp, lerp, smooth, rng } from './core/util.js';
 import { posAt, solveShot, segBox, timeTo, zeroAngle } from './core/ballistics.js';
-import { ISLES, HOME, PERCHES, CONTRACTS, FREE, PAY, NAMES, UPG, stats } from './data.js';
+import { ISLES, HOME, PERCHES, CONTRACTS, FREE, PAY, NAMES, UPG, MEDALS, RANGE, stats, par, weather, rangeWindDir } from './data.js';
+import { daily, dayKey } from './game/daily.js';
 import { height, houses } from './world/terrain.js';
 import { CITY_BOXES, cityHeight } from './world/cityplan.js';
 import { runPath, sees, roomOf, slab } from './world/officeplan.js';
@@ -19,13 +20,17 @@ import { Ambient } from './world/ambient.js';
 import { targetsFor } from './game/targets-logic.js';
 import { makeRifle, makeDrone, makeSpot, makeLamp, makeDish, makeBalloon, makeBuoy, makeBoat, makeGong, makeBullet, makeRobot, makeCeilLight, visorOff } from './game/models.js';
 import { glowTex } from './world/tex.js';
-import { UI, fmt } from './ui/ui.js';
+import { UI, fmt, fmtT } from './ui/ui.js';
 
 const canvas = document.getElementById('gl');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 0.95; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
 const V3 = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z), v1 = V3(), v2 = V3(), v3 = V3(), q1 = new THREE.Quaternion(), e1 = new THREE.Euler(), m1 = new THREE.Matrix4(), UP = V3(0, 1, 0);
-const ALL = [...CONTRACTS, ...FREE], byId = (id) => ALL.find((c) => c.id === id), dec = (n) => n.toFixed(1).replace('.', ',');
+let today = null; const todayC = () => { const k = dayKey(); if (today?.day !== k) today = daily(k); return today; }; // défi du jour, tiré une fois par date
+const ALL = [...CONTRACTS, ...FREE], byId = (id) => ALL.find((c) => c.id === id) || (id === 'stand' ? standC() : id === todayC().id ? today : null), dec = (n) => n.toFixed(1).replace('.', ',');
+// stand de tir : feuille construite à partir des réglages du carnet ; free = pas de prime, cible qui revient, F pour rentrer
+const standC = () => { const r = save.range, k = RANGE.kinds[r.kind]; return { id: 'stand', free: true, range: true, perch: 'phare', az: RANGE.az, where: 'Le stand, en mer', title: 'Stand de tir', hour: 'Quand tu veux', tod: 0.12, wind: r.v, calm: !r.gust, h: r.h, kind: r.kind, d: r.d, t: {}, need: 0, todo: `${k[1]} à ${r.d} m, vent ${dec(r.v)} m/s ${RANGE.clock.find(([h]) => h === r.h)[1]}.` }; };
+const span = (v) => (v < 1 ? `${Math.round(v * 100)} cm` : `${dec(v)} m`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* étincelles : une réserve fixe de points */
@@ -57,7 +62,7 @@ class Game {
     this.cam = new THREE.PerspectiveCamera(60, 1, 0.06, 9000); this.cam.rotation.order = 'YXZ'; this.fill = new THREE.PointLight(0xffd8c0, 1.1, 4, 1.4); this.fill.position.set(-0.5, 0.7, 0.4); this.cam.add(this.fill);
     this.worlds = {}; this.office = new Office(); this.sparks = new Sparks(); this.bullet = makeBullet(); this.bullet.visible = false; this.tg = new THREE.Group();
     this.snd = new Sound(); this.snd.vol = save.opt.vol; this.input = new Input(canvas); this.input.onPause = () => this.pause(); this.ui = new UI(this);
-    this.t = 0; this.targets = []; this.shots = []; this.wind = V3(); this.windBase = 2; this.windDir = 0.8; this.ts = 1; this.yaw = this.pitch = 0; this.zoom = 6; this.zero = 350; this.breath = 1; this.earned = 0; this.nightSet = -1; this.gal = 0;
+    this.t = 0; this.targets = []; this.shots = []; this.wind = V3(); this.windBase = this.windGoal = 2; this.windDir = this.dirGoal = 0.8; this.wx = []; this.missionT = 0; this.pars = new Map(); this.ts = 1; this.yaw = this.pitch = 0; this.zoom = 6; this.zero = 350; this.breath = 1; this.earned = 0; this.nightSet = -1; this.gal = 0;
     this.cp = V3(); this.cq = new THREE.Quaternion(); this.cf = 50; this.settle = 4;
     this.refit(); this.resize(); addEventListener('resize', () => this.resize());
     for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => this.snd.init());
@@ -75,8 +80,8 @@ class Game {
   place(id) { return this.worlds[id] || (this.worlds[id] = id === 'ville' ? ville() : archipel()); }
 
   /* ---------- bureau ---------- */
-  state(c) { return c.free ? (isOpen(save, c) ? 'open' : 'locked') : save.done[c.id] !== undefined ? 'done' : isOpen(save, c) ? 'open' : 'locked'; }
-  layout() { this.office.setSheets((c) => this.state(c), (c) => (c.free ? '' : fmt(c.pay))); const n = CONTRACTS.filter((c) => save.done[c.id] !== undefined).length; this.office.atmo.tod = 0.1 + 0.62 * n / CONTRACTS.length; }
+  state(c) { return c.daily ? 'open' : c.free ? (isOpen(save, c) ? 'open' : 'locked') : save.done[c.id] !== undefined ? 'done' : isOpen(save, c) ? 'open' : 'locked'; }
+  layout() { this.office.setSheets((c) => this.state(c), (c) => (c.free ? '' : fmt(c.pay)), (c) => medalOf(save, c)); const n = CONTRACTS.filter((c) => save.done[c.id] !== undefined).length; this.office.atmo.tod = 0.1 + 0.62 * n / CONTRACTS.length; }
   toOffice(view) { this.mode = 'office'; this.c = null; this.view = view; this.paused = false; this.ui.cine(false); this.ui.read(null); this.ui.goal(''); this.ui.money(null); this.ui.prompt(''); this.ui.dot(false); this.ui.hidePins(); document.body.classList.remove('mission'); document.body.classList.toggle('home', view === 'title'); this.hoverSheet(null); }
   title() { this.input.stop(); this.toOffice('title'); this.layout(); this.ui.title(); }
   enter() { this.snd.paper(); this.look(); this.yaw = 0.62; this.pitch = -0.02; }
@@ -87,15 +92,18 @@ class Game {
   back() { const v = this.view; this.look(); this.pitch = -0.04; this.yaw = v === 'bench' ? -Math.PI / 2 + 0.3 : v === 'book' ? 0 : Math.PI / 2 - 0.25; }
   escape() { if (this.view === 'sheet') this.toBoard(); else if (this.view !== 'title' && this.view !== 'look') this.back(); }
   hoverSheet(id) { if (this.office.hover !== id) { this.office.hover = id; if (id) this.snd.rustle(); } }
-  sheet(id) { const c = byId(id), st = this.state(c); if (st === 'locked') return; this.snd.paper(); this.toOffice('sheet'); this.ui.contract({ ...c, post: PERCHES[c.perch].name }, st, c.free ? '' : fmt(c.pay)); }
+  sheet(id) { const c = byId(id), st = this.state(c); if (st === 'locked') return; this.snd.paper(); this.toOffice('sheet'); this.ui.contract({ ...c, post: PERCHES[c.perch].name, medal: medalOf(save, c), par: c.free ? 0 : this.parOf(c) }, st, c.free ? '' : fmt(c.pay)); }
+  parOf(c) { if (!this.pars.has(c.id)) this.pars.set(c.id, par(c, targetsFor(c))); return this.pars.get(c.id); }
+  today() { return todayC(); }
   buy(kind, id) { if (buy(save, kind, id)) { persist(); this.refit(); this.snd.chime(); this.ui.workshop(); } }
   skin(id) { if (save.skins.includes(id)) { save.skin = id; persist(); this.refit(); this.snd.bolt(); this.ui.workshop(); } }
+  setRange(k, v) { save.range[k] = k === 'kind' ? v : k === 'gust' ? v === true : Number(v); persist(); }
   setOpt(k, v) { save.opt[k] = k === 'cam' ? v : Number(v); persist(); if (k === 'vol') this.snd.setVolume(save.opt.vol); }
   pause() { if (!this.input.active || this.paused || this.busy) return; this.paused = true; this.input.stop(); this.ui.pause(this.c); }
   settingsFromPause() { this.ui.settings('pauseAgain'); }
   pauseAgain() { this.ui.pause(this.c); }
   resume() { this.paused = false; this.ui.close(); this.input.start(); }
-  async goHome(after) { this.busy = true; this.input.stop(); this.ui.fade(true, ' '); await sleep(650); this.endMission(); this.setWorld(this.office); this.layout(); this.toOffice('board'); this.ui.close(); this.snapView(); this.busy = false; after(); await sleep(150); this.ui.fade(false); }
+  async goHome(after) { this.busy = true; this.input.stop(); this.ui.fade(true, ' '); await sleep(650); this.endMission(); persist(); this.setWorld(this.office); this.layout(); this.toOffice('board'); this.ui.close(); this.snapView(); this.busy = false; after(); await sleep(150); this.ui.fade(false); }
   async toRoom() { if (!this.busy) await this.goHome(() => this.toBoard()); }
 
   /* ---------- mission ---------- */
@@ -104,8 +112,9 @@ class Game {
     const c = byId(id); if (this.busy || !c || this.state(c) === 'locked') return;
     this.busy = true; this.snd.stamp(); this.input.lock(); this.ui.hidePins(); this.ui.fade(true, `${c.where}\n${c.hour}`); await sleep(750); // capture de la souris demandée pendant le clic, seul moment accepté par Chrome
     const P = PERCHES[c.perch], w = this.place(P.place); this.endMission(); this.c = c; this.P = P; this.mode = 'snipe'; this.setWorld(w); document.body.classList.remove('home'); document.body.classList.add('mission');
-    w.atmo.tod = this.todGoal = c.tod; w.atmo.focus.copy(w.focus); this.windBase = c.wind; this.windDir = rng(c.id.length * 7 + c.id.charCodeAt(0))() * 6.28; this.earned = 0; this.missed = this.alerted = this.wrong = 0; this.alertT = 0; this.boltT = 0; this.breath = 1; this.ammo = c.ammo; this.mag = this.S.mag; this.timeLeft = c.time; this.lock = this.lead = this.seen = null; this.range = 0; this.heard = []; this.lookT = 0;
+    w.atmo.tod = this.todGoal = c.tod; w.atmo.focus.copy(w.focus); this.windBase = this.windGoal = c.wind; this.windDir = this.dirGoal = c.range ? rangeWindDir(c.az, c.h) : rng(c.daily ? c.seed : c.id.length * 7 + c.id.charCodeAt(0))() * 6.28; this.rHits = this.rShots = 0; this.wx = weather(c); this.missionT = 0; this.bestShot = null; this.earned = 0; this.missed = this.alerted = this.wrong = 0; this.alertT = 0; this.boltT = 0; this.breath = 1; this.ammo = c.ammo; this.mag = this.S.mag; this.timeLeft = c.time; this.lock = this.lead = this.seen = null; this.range = 0; this.heard = []; this.lookT = 0;
     for (const T of targetsFor(c)) { T.m = MAKE[T.kind](T); if (T.base) T.m.position.set(T.base.x, T.base.y, T.base.z); T.clock = Math.random() * 20; T.deadT = 0; T.hp0 = T.hp = T.hp || 1; this.tg.add(T.m); this.targets.push(T); }
+    this.par = c.free ? 0 : par(c, this.targets);
     const I = ISLES.find((k) => k.id === c.isle) || (c.id === 'zen-mer' ? ISLES[0] : null); const az = (c.az || 0) * Math.PI / 180; this.gal = I ? Math.atan2(I.x, -I.z) : az; this.yaw = I ? Math.atan2(-I.x, -I.z) : c.az ? -az : P.yaw; this.pitch = I || c.az ? -0.08 : -0.12; this.zero = I ? Math.round(I.dist / 25) * 25 : c.az ? Math.round(375 * (c.sea || 1) / 25) * 25 : 250;
     const hid = []; w.scene.traverse((o) => { if (o.frustumCulled) { o.frustumCulled = false; hid.push(o); } }); // tout est dessiné derrière le fondu, même hors champ : shaders et tampons prêts avant le premier regard
     this.ui.close(); this.step(0); renderer.render(w.scene, this.cam);
@@ -118,8 +127,16 @@ class Game {
     const why = this.over?.why; if (!ok) return this.goHome(() => { this.view = 'sheet'; this.ui.debrief(c, false, [], 0, why); });
     const lines = [['Prime du contrat', fmt(c.pay)], ['Cibles', fmt(this.earned)]]; let total = c.pay + this.earned;
     if (!this.missed) { total += PAY.clean; lines.push(['Aucune balle perdue', fmt(PAY.clean)]); } if (!this.alerted && !this.wrong) { total += PAY.quiet; lines.push(['Dans le calme', fmt(PAY.quiet)]); }
-    if (save.done[c.id] !== undefined) { total = Math.round(total / 2); lines.push(['Affaire déjà réglée', 'moitié']); } total = Math.max(0, total);
-    save.money += total; save.done[c.id] = Math.max(save.done[c.id] || 0, total); persist();
+    const bonus = (this.missed ? 0 : 1) + (this.alerted || this.wrong ? 0 : 1), medal = bonus === 2 && Math.floor(this.missionT) <= this.par ? 3 : bonus ? 2 : 1;
+    lines.push(['Temps', `${fmtT(this.missionT)} (or en ${fmtT(this.par)})`], ['Médaille', MEDALS[medal]]);
+    if (c.daily) { // prime versée une fois par jour, meilleur temps gardé ; jamais dans save.done (il ouvre les contrats)
+      const d = save.daily, same = d.day === c.day; if (same && d.paid) { total = 0; lines.push(['Prime du jour déjà versée', '–']); }
+      save.daily = { day: c.day, paid: true, best: same && d.best ? Math.min(d.best, this.missionT) : this.missionT, medal: Math.max(same ? d.medal : 0, medal) };
+    } else {
+      if (save.done[c.id] !== undefined) { total = Math.round(total / 2); lines.push(['Affaire déjà réglée', 'moitié']); }
+      save.done[c.id] = Math.max(save.done[c.id] || 0, Math.max(0, total)); save.medal[c.id] = Math.max(save.medal[c.id] || 0, medal);
+    }
+    total = Math.max(0, total); save.money += total; persist();
     return this.goHome(() => { this.view = 'sheet'; this.ui.debrief(c, true, lines, total); setTimeout(() => this.snd.stamp(), 750); });
   }
 
@@ -135,16 +152,29 @@ class Game {
   }
   windAt(k) { k *= WIND_FEEL; return { x: this.wind.x * k, y: 0, z: this.wind.z * k }; } // part du vent subie par la balle
   fire() {
-    if (this.boltT > 0 || this.cine || this.over || this.ammo === 0) return; this.boltT = this.S.bolt; this.recoil = this.S.recoil; if (this.ammo) this.ammo--; const empty = --this.mag <= 0; if (empty) { this.boltT = RELOAD; this.mag = this.S.mag; }
+    if (this.boltT > 0 || this.cine || this.over || this.ammo === 0) return; this.boltT = this.S.bolt; this.recoil = this.S.recoil; if (this.ammo) this.ammo--; save.rec.shots++; const empty = --this.mag <= 0; if (empty) { this.boltT = RELOAD; this.mag = this.S.mag; }
     const p0 = { x: this.cam.position.x, y: this.cam.position.y, z: this.cam.position.z }, v0 = this.shotVel(this.zero), wind = this.windAt(this.S.windK);
     const res = solveShot({ p0, v0, wind, ground: this.w.ground, boxes: this.w.boxes, targets: this.targets.filter((T) => !T.dead).map((T) => ({ posAt: (t) => T.at(T.clock + t * this.rate(T)), r: T.r * 1.05, ref: T })) });
     this.snd.shot(!!save.upg.silencieux); setTimeout(() => (empty ? this.snd.reload() : this.snd.bolt()), 420);
-    const s = { p0, v0, wind, res, t: 0 }, o = save.opt.cam;
-    if (o === 'toujours' || (o === 'cible' && res.ref)) { this.cine = { s, hold: 0, T: res.t, D: clamp(1.5 + res.t * 1.1, 1.9, 3.4), side: Math.random() < 0.5 ? -1 : 1 }; this.ui.cine(true); this.ui.scope(false, { breath: 1 }); this.ui.dot(false); this.setNear(0.06); this.rifle.visible = false; this.snd.whoosh(); this.w.atmo.focus.set(res.point.x, this.w.focus.y, res.point.z); } else this.shots.push(s);
+    const s = { p0, v0, wind, res, t: 0, gust: Math.hypot(this.wind.x, this.wind.z) }, o = save.opt.cam;
+    if (this.c.range) { this.rShots++; const T = this.targets[0]; if (!res.ref && !T.dead) s.miss = this.missBy(p0, v0, wind, res.t, T); } // gust : vent réel au départ (wind est déjà multiplié par WIND_FEEL)
+    if (o === 'toujours' || (o === 'cible' && res.ref)) this.startCine(s); else this.shots.push(s);
   }
+  // stand : écart au plus près entre la balle et la cible, à droite (+) ou à gauche, en haut (+) ou en bas, vu du tireur
+  missBy(p0, v0, wind, tEnd, T) {
+    let best = Infinity, out = null; const c0 = T.clock, k = this.rate(T);
+    for (let t = 0; t <= Math.min(tEnd, 9); t += 0.004) {
+      const b = posAt(p0, v0, wind, t, v1), q = T.at(c0 + t * k), dx = b.x - q.x, dy = b.y - q.y, dz = b.z - q.z, dd = dx * dx + dy * dy + dz * dz;
+      if (dd < best) { best = dd; const L = Math.hypot(q.x - p0.x, q.z - p0.z) || 1, lx = (q.x - p0.x) / L, lz = (q.z - p0.z) / L; out = { side: -dx * lz + dz * lx, up: dy }; }
+    }
+    return out;
+  }
+  // replay : rejeu du plus beau tir en fin de contrat, sans effet sur les cibles
+  startCine(s, replay = false) { const res = s.res; this.cine = { s, replay, hold: 0, T: res.t, D: clamp(1.5 + res.t * 1.1, 1.9, 3.4), side: Math.random() < 0.5 ? -1 : 1 }; this.ui.cine(true); this.ui.scope(false, { breath: 1 }); this.ui.dot(false); this.setNear(0.06); this.rifle.visible = false; this.snd.whoosh(); this.w.atmo.focus.set(res.point.x, this.w.focus.y, res.point.z); }
   impact(s) {
     const { ref: T, kind, point } = s.res;
-    if (T && !T.dead) { if (this.hurt(T, point)) this.kill(T, point); } else {
+    if (T && !T.dead) { if (!T.decoy) save.rec.hits++; if (this.c.range) this.rHits++; if (this.hurt(T, point)) this.kill(T, point, s); } else {
+      if (s.miss) this.ui.toast('Raté', `${span(Math.abs(s.miss.side))} ${s.miss.side < 0 ? 'à gauche' : 'à droite'}, ${span(Math.abs(s.miss.up))} ${s.miss.up < 0 ? 'trop bas' : 'trop haut'}`);
       this.missed++; if (kind === 'water') { this.sparks.burst(point, 0xcfe6ff, 16, 3, 6); this.snd.splash(); } else if (kind !== 'air') this.sparks.burst(point, 0xd9b48a, 12, 3, 2);
       if (!this.c.free && !this.over) for (const R of this.targets) if (R.kind === 'robot' && !R.dead && !R.run) { const p = R.at(R.clock); if (Math.abs(point.y - p.y) < 2.5 && Math.hypot(point.x - p.x, point.z - p.z) < 6) this.heard.push(R); }
       if (!this.c.free && !this.over && this.S.alert && this.targets.some((k) => FLY.has(k.kind) && !k.dead)) { this.alertT = this.S.alert; this.alerted++; this.snd.alarm(); this.ui.toast('Drones en alerte', 'Ils accélèrent quelques secondes'); }
@@ -158,7 +188,7 @@ class Game {
     for (const k of this.targets) if (k.order && k.dead) { k.dead = false; k.hp = 1; k.m.userData.on.visible = false; this.earned -= PAY.gong; }
     T.hp = 1; T.swing = 1; this.wrong++; this.snd.wrong(); this.ui.toast('Fausse note', 'On reprend depuis la cloche 1'); return false;
   }
-  kill(T, point) {
+  kill(T, point, s) {
     T.dead = true; T.deadT = 0; this.snd.pop(); if (T.order) this.snd.ring(T.order); else this.snd.chime(); const m = T.m.userData;
     if (FLY.has(T.kind)) { T.fall = { vx: this.wind.x, vy: 1, vz: this.wind.z }; this.sparks.burst(point, 0xffa36b, 46, 8); }
     else if (T.kind === 'spot') { m.head.visible = false; this.sparks.burst(point, 0xff8a70, 46, 7); }
@@ -170,7 +200,8 @@ class Game {
     else if (T.kind === 'balloon') { m.env.visible = false; T.fall = { vx: this.wind.x, vy: 0, vz: this.wind.z, soft: true }; this.sparks.burst(point, 0xff8a6a, 60, 9); }
     else { for (const o of m.paper) o.visible = false; this.sparks.burst(point, 0xffc07a, 20, 2, 1); this.w.amb?.release(v1.set(point.x, T.m.position.y + 3.1, point.z)); }
     const far = Math.round(Math.hypot(point.x - this.eyeP.x, point.z - this.eyeP.z)), pay = T.decoy ? PAY.decoy : PAY[T.kind];
-    if (T.decoy) this.wrong++; if (this.c.free) return this.ui.toast(NAMES[T.kind], `${far} m`);
+    if (T.decoy) this.wrong++; else { save.rec.far = Math.max(save.rec.far, far); save.rec.windy = Math.max(save.rec.windy, s.gust); if (!this.c.free && far > (this.bestShot?.far || 0)) this.bestShot = { s, far }; }
+    if (this.c.free) return this.ui.toast(NAMES[T.kind], `${far} m`);
     this.earned += pay; this.ui.toast(T.decoy ? 'Ce n’était pas lui' : NAMES[T.kind], `${far} m, ${pay > 0 ? '+ ' : '− '}${fmt(Math.abs(pay))}`);
   }
   stepCine(dt) {
@@ -182,10 +213,10 @@ class Game {
       this.bullet.children.forEach((r) => { if (r.userData.ring === undefined) return; const f = (this.t * 1.3 + r.userData.ring / 3) % 1; r.position.z = 0.3 + f * 4; r.scale.setScalar(0.1 + f * 0.9); r.material.opacity = 0.28 * (1 - f); });
       const u = smooth(0, 1, k), a = C.side * lerp(0.9, 0.22, u), back = lerp(1.3, 3.0, u), right = v2.set(-dir.z, 0, dir.x).normalize();
       this.cam.position.copy(v1).addScaledVector(dir, -back * Math.cos(a)).addScaledVector(right, back * Math.sin(a)); this.cam.position.y += lerp(0.12, 0.5, u); this.cam.lookAt(v1.x + dir.x * 3, v1.y + dir.y * 3, v1.z + dir.z * 3); this.setFov(52);
-      if (s.t >= C.T - 1e-6) { C.hit = true; this.bullet.visible = false; this.impact(s); C.ref = this.cam.position.clone().addScaledVector(dir, -7); C.ref.y += 2; }
+      if (s.t >= C.T - 1e-6) { C.hit = true; this.bullet.visible = false; if (C.replay) this.sparks.burst(s.res.point, 0xffc07a, 30, 5); else this.impact(s); C.ref = this.cam.position.clone().addScaledVector(dir, -7); C.ref.y += 2; }
     } else {
       C.hold += dt; this.ts = 0.35; this.cam.position.lerp(C.ref, 1 - Math.exp(-2.4 * dt)); this.cam.position.y = Math.max(this.cam.position.y, Math.max(0, this.w.ground(this.cam.position.x, this.cam.position.z)) + 0.8); this.cam.lookAt(s.res.point.x, s.res.point.y, s.res.point.z);
-      if (C.hold > 1.3 || C.skip) { this.cine = null; this.ts = 1; this.ui.cine(false); this.w.atmo.focus.copy(this.w.focus); this.input.hit = {}; }
+      if (C.hold > 1.3 || C.skip) { this.cine = null; this.ts = 1; this.ui.cine(false); this.w.atmo.focus.copy(this.w.focus); this.input.hit = {}; if (C.replay) this.finish(true); }
     }
   }
   stepSnipe(dt) {
@@ -217,11 +248,16 @@ class Game {
     const cross = this.wind.x * Math.cos(this.yaw) - this.wind.z * Math.sin(this.yaw), along = -this.wind.x * Math.sin(this.yaw) - this.wind.z * Math.cos(this.yaw);
     this.ui.read({ range: this.range ? (S.range ? Math.round(this.range) : '≈ ' + Math.round(this.range / 50) * 50) + ' m' : '–', mag: this.boltT > S.bolt ? 'recharge' : `${this.mag} / ${S.mag}`, zero: Math.round(this.zero) + ' m', zoom: dec(this.scoped ? this.zoom : 1), wdir: Math.round(-Math.atan2(along, cross) * 180 / Math.PI), wind: dec(Math.hypot(this.wind.x, this.wind.z)) + ' m/s' });
     if (h.fire) this.fire();
-    const c = this.c; this.ui.goal(c.title, c.free ? null : this.targets.filter((k) => k.need).map((k) => !!k.dead).sort((a, b) => b - a), c.ammo ? this.ammo : undefined, c.time && Math.ceil(this.timeLeft));
+    if (!this.over && !this.c.free) { // sautes de vent, à l'horloge du contrat
+      const e = this.wx[0];
+      if (e && this.missionT >= e.at) { this.wx.shift(); this.windGoal = this.c.wind * e.k; this.dirGoal += e.turn; this.ui.toast(e.k > 1.12 ? 'Le vent forcit' : e.k < 0.95 ? 'Le vent tombe' : 'Le vent tourne', `bientôt ${dec(this.windGoal)} m/s`); }
+    }
+    const c = this.c; this.ui.goal(c.range ? `${c.title} : ${this.rHits} sur ${this.rShots}` : c.title, c.free ? null : this.targets.filter((k) => k.need).map((k) => !!k.dead).sort((a, b) => b - a), c.ammo ? this.ammo : undefined, c.time && Math.ceil(this.timeLeft));
     this.ui.prompt(c.free ? (this.scoped ? '' : '<kbd>F</kbd>Rentrer au bureau') : this.scoped ? '' : '<kbd>Clic droit</kbd>Lunette');
     if (c.free && h.use) return this.finish(true);
     if (c.time && !this.over && !this.shots.length) { this.timeLeft = Math.max(0, this.timeLeft - dt); if (!this.timeLeft) this.over = { ok: false, t: 0, why: 'Temps écoulé' }; } // arrêté pendant la caméra balle
-    if (this.over) { if (!this.over.said) { this.over.said = true; if (this.over.ok) { this.snd.fanfare(); this.ui.toast('Contrat rempli', 'Retour au bureau'); } else this.ui.toast(this.over.why, 'On remettra ça'); } this.over.t += dt; if (this.over.t > 2.6) this.finish(this.over.ok); }
+    if (this.over) { if (!this.over.said) { this.over.said = true; if (this.over.ok) { this.snd.fanfare(); this.ui.toast('Contrat rempli', 'Retour au bureau'); } else this.ui.toast(this.over.why, 'On remettra ça'); } this.over.t += dt;
+      if (this.over.t > 2.6) { if (this.over.ok && this.bestShot && !this.over.replay && save.opt.cam !== 'jamais') { this.over.replay = true; this.ui.toast('Le coup du soir', `${this.bestShot.far} m`); this.startCine({ ...this.bestShot.s, t: 0 }, true); } else this.finish(this.over.ok); } }
   }
   stepTargets(dt) {
     this.alertT = Math.max(0, (this.alertT || 0) - dt);
@@ -239,7 +275,7 @@ class Game {
         m.rotation.set(0, ry, Math.sin(this.t * 0.9 + c.z) * 0.025); m.position.set(c.x - Math.sin(ry) * z, c.y - d.dy, c.z - Math.cos(ry) * z);
       } else if (T.kind === 'gong') { T.swing = damp(T.swing || 0, 0, 0.8, dt); m.userData.bell.rotation.x = Math.sin(this.t * 6) * 0.35 * T.swing; }
       else if (T.kind === 'lamp' && !T.dead) for (const o of m.userData.paper) if (o.isMesh) o.rotation.z = Math.sin(this.t * 1.2 + T.base.x) * 0.08;
-      if (this.c?.free && T.dead && (T.deadT += dt) > 9) { T.dead = false; T.hp = T.hp0; T.fall = null; m.visible = true; m.rotation.set(0, 0, 0); const d = m.userData; for (const o of [d.head, d.env, ...(d.paper || []), ...(d.off || [])]) if (o) o.visible = true; }
+      if (this.c?.free && T.dead && (T.deadT += dt) > (this.c.range ? 3 : 9)) { T.dead = false; T.hp = T.hp0; T.fall = null; m.visible = true; m.rotation.set(0, 0, 0); const d = m.userData; for (const o of [d.head, d.env, ...(d.paper || []), ...(d.off || [])]) if (o) o.visible = true; }
     }
     if (this.targets.some((T) => T.kind === 'robot')) this.watch(dt);
     for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; s.t += dt; if (s.t >= s.res.t) { this.shots.splice(i, 1); this.impact(s); } }
@@ -290,13 +326,14 @@ class Game {
   loop(now) { requestAnimationFrame((n) => this.loop(n)); const real = Math.min(0.05, (now - this.last) / 1000); this.last = now; this.step(real); renderer.render(this.w.scene, this.cam); }
   step(real) {
     const I = this.input; I.poll(real); const dt = this.paused ? 0 : real; this.t += dt;
-    const ga = 0.6 + 0.4 * (this.c?.hard || 1), gust = 0.82 + 0.16 * ga * Math.sin(this.t * 0.21) + 0.08 * Math.sin(this.t * 0.67), wa = this.windDir + 0.18 * Math.sin(this.t * 0.11); this.wind.set(Math.cos(wa) * this.windBase * gust, 0, Math.sin(wa) * this.windBase * gust);
+    this.windBase = damp(this.windBase, this.windGoal, 0.35, dt); this.windDir = damp(this.windDir, this.dirGoal, 0.35, dt); // sautes de vent : quelques secondes de transition
+    const calm = this.c?.calm, ga = 0.6 + 0.4 * (this.c?.hard || 1), gust = calm ? 1 : 0.82 + 0.16 * ga * Math.sin(this.t * 0.21) + 0.08 * Math.sin(this.t * 0.67), wa = this.windDir + (calm ? 0 : 0.18 * Math.sin(this.t * 0.11)); /* calm : stand sans rafales */ this.wind.set(Math.cos(wa) * this.windBase * gust, 0, Math.sin(wa) * this.windBase * gust);
     const w = dt * (this.cine ? this.ts : 1), A = this.w.atmo;
     if (this.mode === 'office') { this.stepOffice(dt); this.snd.wind(0); }
     else {
-      if (!this.paused) { if (this.cine) this.stepCine(dt); else this.stepSnipe(dt); this.snd.wind(this.windBase); this.ui.money(save.money + this.earned); }
+      if (!this.paused) { if (this.c && !this.c.free && !this.over) this.missionT += dt; /* horloge des médailles : arrêtée en pause, comptée pendant la caméra balle */ if (this.cine) this.stepCine(dt); else this.stepSnipe(dt); this.snd.wind(this.windBase); this.ui.money(save.money + this.earned); }
       this.stepTargets(w); this.sparks.update(w);
-      if (this.c) { this.todGoal = this.c.free ? 0.5 - 0.5 * Math.cos(this.t / 110 + this.c.tod * 3) : Math.min(1, this.todGoal + dt * 0.0005); A.tod = damp(A.tod, this.todGoal, 0.25, dt); }
+      if (this.c) { this.todGoal = this.c.range ? this.c.tod : this.c.free ? 0.5 - 0.5 * Math.cos(this.t / 110 + this.c.tod * 3) : Math.min(1, this.todGoal + dt * 0.0005); A.tod = damp(A.tod, this.todGoal, 0.25, dt); }
     }
     const night = smooth(0.35, 0.8, A.tod); if (Math.abs(night - this.nightSet) > 0.02) { this.nightSet = night; setNight(night); }
     if (this.w !== this.office) this.w.update(w, this.t, night, this.wind); A.update(this.t, this.cam); this.snd.update(); I.end();

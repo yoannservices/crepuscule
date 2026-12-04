@@ -27,7 +27,13 @@ function paper(g, w, h, tone, seed) {
   const e = g.createRadialGradient(w / 2, h / 2, h * 0.3, w / 2, h / 2, h * 0.75); e.addColorStop(0, 'rgba(120,80,40,0)'); e.addColorStop(1, 'rgba(120,80,40,.22)'); g.fillStyle = e; g.fillRect(0, 0, w, h);
 }
 export function wrap(g, text, x, y, width, lh, max = 99) { let line = '', n = 0; for (const word of text.split(' ')) { if (g.measureText(line + word).width > width && line) { g.fillText(line, x, y + n++ * lh); line = ''; if (n >= max) return n; } line += word + ' '; } g.fillText(line, x, y + n * lh); return n + 1; }
-export function sheetTex(c, state, reward) {
+const MEDAL_INK = ['', '#a8693a', '#9aa3ad', '#d4a537'];
+// sceau rond étoilé : bronze, argent ou or
+export function drawMedal(g, x, y, r, m) {
+  g.save(); g.fillStyle = MEDAL_INK[m]; g.strokeStyle = 'rgba(40,24,16,.7)'; g.lineWidth = r * 0.12; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.stroke();
+  g.fillStyle = 'rgba(255,248,230,.9)'; g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, k = i % 2 ? r * 0.3 : r * 0.68; g.lineTo(x + Math.cos(a) * k, y + Math.sin(a) * k); } g.fill(); g.restore();
+}
+export function sheetTex(c, state, reward, medal = 0) {
   return canvasTex(384, 512, (g, w, h) => {
     paper(g, w, h, c.free ? '#dfe8ea' : '#f1e6cf', c.id.length * 7 + c.title.length);
     if (state === 'locked') { g.fillStyle = '#b99563'; g.fillRect(0, 0, w, h); paper(g, w, h, '#c6a26d', 5); g.strokeStyle = 'rgba(80,50,20,.5)'; g.lineWidth = 3; g.beginPath(); g.moveTo(0, 20); g.lineTo(w / 2, 220); g.lineTo(w, 20); g.stroke(); g.fillStyle = '#7d2a26'; g.beginPath(); g.arc(w / 2, 222, 34, 0, 7); g.fill(); g.fillStyle = 'rgba(40,22,10,.75)'; g.font = '30px "Courier Prime", monospace'; g.textAlign = 'center'; g.fillText('pli scellé', w / 2, 330); g.font = '42px Caveat, cursive'; g.fillText(`après ${c.need} affaire${c.need > 1 ? 's' : ''}`, w / 2, 390); return; }
@@ -37,6 +43,7 @@ export function sheetTex(c, state, reward) {
     g.fillStyle = '#2c2430'; g.font = '23px "Courier Prime", monospace'; wrap(g, c.todo, 28, 382, w - 56, 27, 3);
     g.font = '40px Caveat, cursive'; g.fillStyle = '#8e3140'; g.fillText(c.free ? 'sans prime' : reward, 28, 490); for (let i = 0; c.hard && i < 5; i++) { g.beginPath(); g.arc(w - 122 + i * 22, 480, 7, 0, 7); g.lineWidth = 2.5; g.strokeStyle = '#8e3140'; g.stroke(); if (i < c.hard) g.fill(); }
     if (state === 'done') { g.save(); g.translate(w * 0.62, h * 0.52); g.rotate(-0.28); g.strokeStyle = g.fillStyle = 'rgba(170,36,40,.82)'; g.lineWidth = 7; g.strokeRect(-110, -38, 220, 74); g.font = '700 54px "Courier Prime", monospace'; g.textAlign = 'center'; g.fillText('RÉGLÉ', 0, 18); g.restore(); }
+    if (medal) drawMedal(g, w - 58, 168, 30, medal);
   });
 }
 export const clipTex = (kind) => canvasTex(256, 256, (g, w, h) => {
