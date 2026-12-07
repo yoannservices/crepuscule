@@ -4,7 +4,7 @@ Jeu de tir de précision relaxant, en 3D dans le navigateur. On part d'un bureau
 
 Lancer : servir `web/` (`npx --yes http-server . -p 5180 -c-1 -o`) puis ouvrir `loisirs/crepuscule/index.html`.
 
-État : jouable du début à la fin, publié le 2026-12-02 sur https://yoannservices.github.io/crepuscule/ (dépôt `yoannservices/crepuscule`). Portée à 2 km, Île du Large et tour Altaïr publiées le 2026-12-02. Médailles, carnet de tir, coup du soir, météo changeante, défi du jour et stand de tir ajoutés le 2026-12-04, en local seulement (pas encore publiés).
+État : jouable du début à la fin, publié le 2026-12-02 sur https://yoannservices.github.io/crepuscule/ (dépôt `yoannservices/crepuscule`). Portée à 2 km, Île du Large et tour Altaïr publiées le 2026-12-02. Médailles, carnet de tir, coup du soir, météo changeante, défi du jour et stand de tir ajoutés et publiés le 2026-12-04.
 
 ## Contenu
 
