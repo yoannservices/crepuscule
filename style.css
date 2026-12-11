@@ -100,3 +100,12 @@ html #game-loader h1 { font: 700 clamp(40px, 7vw, 68px)/1 var(--type); letter-sp
 html #game-loader .gl-stage, html #game-loader .gl-percent { font: 400 16px var(--type); color: #d8c4a4; } html #game-loader .gl-bar { height: 8px; background: rgba(216, 196, 164, .2); } html #game-loader .gl-bar i { background: var(--red); box-shadow: none; } html #game-loader .gl-error { border-color: var(--red); color: var(--cream); }
 @media (max-width: 760px) { .contract, .notebook, .notebook .wide { grid-template-columns: 1fr; } .contract { padding: 34px 22px 24px; } .notebook { background-image: repeating-linear-gradient(transparent 0 31px, rgba(70, 100, 140, .2) 31px 32px); } .notebook section { padding: 22px; } .grid { grid-template-columns: 1fr; } #h-read { gap: 16px; } }
 @media (prefers-reduced-motion: reduce) { .contract, .memo, .notebook, .stamp.hit { animation: none; } }
+
+/* ---------- 2026-12-11 : sombre, calme, élégant ---------- */
+:root{--ink:#eee3d6;--paper:#1c1719;--kraft:#2b2224;--red:#d08873;--grain:none}
+.sheet,.folder,.notebook{border-radius:12px}.contract figure{background:#262022}
+.tag{background:#2b2224;background-image:none}.tag:hover:not(:disabled){background-color:#3a2e30}.tag:disabled:not(.own){background-color:#1f191b}
+.tag>i{background:#d9a566}
+.rule input{filter:invert(.85)}
+.stamp-btn{color:#e0a08c;border-color:#e0a08c}
+#screen .folder .stamp-btn{color:#e8a58f!important;border-color:#e8a58f!important}

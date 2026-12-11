@@ -1,8 +1,8 @@
-# Crépuscule
+# Sniper – Crépuscule
 
 Jeu de tir de précision relaxant, en 3D dans le navigateur. On part d'un bureau au-dessus de la mer : un tableau de contrats, un établi, un carnet. On choisit une feuille, on rejoint une île ou un toit, on tire, on rentre. Cibles à plus de 2 km, chute de la balle bien réelle, robots de ronde dans une tour de bureaux. Aucune cible humaine, aucune scène à pied. Jeu original.
 
-Lancer : servir `web/` (`npx --yes http-server . -p 5180 -c-1 -o`) puis ouvrir `loisirs/crepuscule/index.html`.
+Lancer : servir `web/` (`npx --yes http-server . -p 5180 -c-1 -o`) puis ouvrir `loisirs/sniper-crepuscule/index.html`.
 
 État : jouable du début à la fin, publié le 2026-12-02 sur https://yoannservices.github.io/crepuscule/ (dépôt `yoannservices/crepuscule`). Portée à 2 km, Île du Large et tour Altaïr publiées le 2026-12-02. Médailles, carnet de tir, coup du soir, météo changeante, défi du jour et stand de tir ajoutés et publiés le 2026-12-04.
 
